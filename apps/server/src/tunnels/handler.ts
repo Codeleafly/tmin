@@ -21,6 +21,7 @@ import {
 } from "./registry";
 import { allocateRoute } from "./routes";
 import { addUsage, snapshotFor, quotaBlockReason } from "../usage";
+import { emitWebhook } from "../api/webhooks";
 
 export interface TunnelDeps {
   store: Store;
@@ -91,6 +92,7 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
           meta.downBytes = t.downBytes;
         }
       }).catch(() => undefined);
+      if (t.userId) emitWebhook(store, t.userId, "tunnel.offline", { tunnelId: t.id, routePath: t.routePath });
       log.info("tunnel closed", { tunnelId: t.id, route: t.routePath });
     }
   });
@@ -350,6 +352,7 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
         });
       });
       audit(store, { actorId: user.id, actor: user.usernameLower, action: "tunnel.create", target: tunnelId, result: "ok", ip });
+      emitWebhook(store, user.id, "tunnel.online", { tunnelId, routePath, publicUrl: base + routePath, slot });
       send(ws, {
         type: "registered",
         tunnelId,
@@ -446,7 +449,12 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
       try {
         const buf = Buffer.from(frame.data, "base64");
         if (buf.length > 64 * 1024) throw new Error("chunk too large");
-        const resp = (p as unknown as { __resp?: TunnelResponse }).__resp ?? { status: 200, headers: {}, chunks: [] };
+        const resp = (p as unknown as { __resp?: TunnelResponse & { totalBytes?: number } }).__resp ?? { status: 200, headers: {}, chunks: [], totalBytes: 0 };
+        resp.totalBytes = (resp.totalBytes ?? 0) + buf.length;
+        if (resp.totalBytes > cfg.maxBodyBytes) {
+          failPending(t, p, "PAYLOAD_TOO_LARGE");
+          return;
+        }
         const head = (p.resolve as unknown as { __head?: { status: number; headers: Record<string, string> } }).__head;
         if (head) {
           resp.status = head.status;

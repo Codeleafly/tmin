@@ -1,13 +1,36 @@
 /**
  * Durable JSON store with schema migrations and atomic writes.
  * Single-server mode: this file IS the database (documented in ARCHITECTURE.md).
- * Multi-instance mode: use Postgres (schema in docs/migrations-postgres.md, planned).
+ * Multi-instance mode: Postgres + pub/sub is planned (see PLAN.md Milestone H; not implemented).
  */
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
+
+export interface ShareTokenEntry {
+  id: string;
+  name: string;
+  prefix: string;
+  hash: string;
+  createdAt: number;
+  expiresAt: number | null;
+}
+
+export interface RoutePolicy {
+  mode: "public" | "basic" | "bearer" | "ip_allowlist" | "share_token";
+  basicUser?: string;
+  secretHash?: string;
+  allowlist?: string[];
+  shareTokens?: ShareTokenEntry[];
+  updatedAt: number;
+}
+
+export interface RouteCustomHeaders {
+  request?: Record<string, string>;
+  response?: Record<string, string>;
+}
 
 export interface UserRow {
   id: string;
@@ -16,7 +39,7 @@ export interface UserRow {
   email: string;
   passwordHash: string;
   role: "admin" | "user";
-  status: "active" | "suspended";
+  status: "pending" | "active" | "suspended";
   uploadLimit: number; // 0 = plan default; -1 = unlimited (admin)
   downloadLimit: number;
   maxTunnels: number; // 0 = plan default; -1 = unlimited (admin)
@@ -54,6 +77,9 @@ export interface RouteRow {
   usernameLower: string;
   slot: number;
   createdAt: number;
+  policy?: RoutePolicy;
+  customHeaders?: RouteCustomHeaders;
+  inspectorEnabled?: boolean;
 }
 
 export interface AnonSessionRow {
@@ -126,6 +152,39 @@ export interface RequestLogRow {
   routeId: string;
 }
 
+export interface InspectorEntryRow {
+  id: string;
+  at: number;
+  requestId: string;
+  tunnelId: string;
+  routeId: string;
+  userId: string;
+  method: string;
+  path: string;
+  status: number;
+  ms: number;
+  clientIp: string;
+  reqHeaders: Record<string, string>;
+  resHeaders: Record<string, string>;
+  reqPreview: string;
+  resPreview: string;
+  upBytes: number;
+  downBytes: number;
+  replayable: boolean;
+}
+
+export interface WebhookRow {
+  id: string;
+  userId: string;
+  url: string;
+  events: string[];
+  secret: string;
+  enabled: boolean;
+  createdAt: number;
+  lastDeliveryAt: number | null;
+  lastStatus: number | null;
+}
+
 export interface TunnelMetaRow {
   id: string;
   userId: string | null;
@@ -143,6 +202,14 @@ export interface TunnelMetaRow {
   downBytes: number;
 }
 
+export interface PersistedQuotas {
+  freeMaxConcurrentTunnels?: number;
+  freeUploadLimitBytes?: number;
+  freeDownloadLimitBytes?: number;
+  anonymousTtlSeconds?: number;
+  usageWarnPercent?: number;
+}
+
 export interface DbShape {
   schemaVersion: number;
   users: UserRow[];
@@ -156,7 +223,9 @@ export interface DbShape {
   requestLogs: RequestLogRow[];
   tunnels: TunnelMetaRow[];
   deviceAuths: DeviceAuthRow[];
-  settings: { maintenanceMode: boolean };
+  inspector: InspectorEntryRow[];
+  webhooks: WebhookRow[];
+  settings: { maintenanceMode: boolean; quotas?: PersistedQuotas };
 }
 
 export function emptyDb(): DbShape {
@@ -173,11 +242,13 @@ export function emptyDb(): DbShape {
     requestLogs: [],
     tunnels: [],
     deviceAuths: [],
+    inspector: [],
+    webhooks: [],
     settings: { maintenanceMode: false },
   };
 }
 
-/** Sequential migrations: v1 -> v2 -> v3. */
+/** Sequential migrations: v1 -> v2 -> v3 -> v4 -> v5. */
 export function migrate(db: Record<string, unknown>): DbShape {
   const d = db as Partial<DbShape> & { version?: number };
   let v: number = typeof d.schemaVersion === "number" ? d.schemaVersion : (d.version ?? 0);
@@ -194,19 +265,19 @@ export function migrate(db: Record<string, unknown>): DbShape {
     requestLogs: (d.requestLogs as DbShape["requestLogs"]) ?? [],
     tunnels: (d.tunnels as DbShape["tunnels"]) ?? [],
     deviceAuths: (d.deviceAuths as DbShape["deviceAuths"]) ?? [],
+    inspector: (d.inspector as DbShape["inspector"]) ?? [],
+    webhooks: (d.webhooks as DbShape["webhooks"]) ?? [],
     settings: (d.settings as DbShape["settings"]) ?? { maintenanceMode: false },
   };
   if (v < 1) {
-    // v1: normalize usernameLower, ensure role/status defaults
     for (const u of base.users) {
       u.usernameLower = (u.usernameLower || u.username || "").toLowerCase();
       if (u.role !== "admin") u.role = "user";
-      if (u.status !== "suspended") u.status = "active";
+      if (u.status !== "suspended" && u.status !== "pending") u.status = "active";
     }
     v = 1;
   }
   if (v < 2) {
-    // v2: per-user limit overrides + token prefixes for safe lookup
     for (const u of base.users) {
       if (typeof u.uploadLimit !== "number") u.uploadLimit = 0;
       if (typeof u.downloadLimit !== "number") u.downloadLimit = 0;
@@ -219,15 +290,20 @@ export function migrate(db: Record<string, unknown>): DbShape {
     v = 2;
   }
   if (v < 3) {
-    // v3: anon sessions + tunnel metadata tables
     if (!Array.isArray(base.anonSessions)) base.anonSessions = [];
     if (!Array.isArray(base.tunnels)) base.tunnels = [];
     v = 3;
   }
   if (v < 4) {
-    // v4: device authorization requests (OAuth-style CLI login)
     if (!Array.isArray(base.deviceAuths)) base.deviceAuths = [];
     v = 4;
+  }
+  if (v < 5) {
+    // v5: request inspector entries, webhooks, persisted quota settings, route policy defaults
+    if (!Array.isArray(base.inspector)) base.inspector = [];
+    if (!Array.isArray(base.webhooks)) base.webhooks = [];
+    if (!base.settings || typeof base.settings !== "object") base.settings = { maintenanceMode: false };
+    v = 5;
   }
   base.schemaVersion = SCHEMA_VERSION;
   return base;
@@ -248,7 +324,7 @@ export class Store {
   }
 
   static async open(dir: string, file: string): Promise<Store> {
-    await fs.mkdir(dir, { recursive: true });
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     const full = path.join(dir, file);
     let db: DbShape;
     try {
@@ -258,7 +334,7 @@ export class Store {
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
         db = emptyDb();
-        await fs.writeFile(full + ".tmp", JSON.stringify(db, null, 2));
+        await fs.writeFile(full + ".tmp", JSON.stringify(db, null, 2), { mode: 0o600 });
         await fs.rename(full + ".tmp", full);
       } else {
         throw err;
@@ -281,7 +357,7 @@ export class Store {
     this.saving = true;
     try {
       const tmp = this.file + ".tmp";
-      await fs.writeFile(tmp, JSON.stringify(this.db));
+      await fs.writeFile(tmp, JSON.stringify(this.db), { mode: 0o600 });
       await fs.rename(tmp, this.file);
       this.dirty = false;
     } finally {

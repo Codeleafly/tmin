@@ -7,7 +7,7 @@ import { api, explain, type ApiError } from "./api";
 import { runHttpTunnel } from "./forward";
 import { loginCommand } from "./login";
 
-export const VERSION = "0.1.0";
+export const VERSION = "1.0.0";
 const PROTOCOL_VERSION = 1;
 
 function help(): string {
@@ -29,6 +29,8 @@ Usage:
   tmin usage [--json]                  Show bandwidth usage + quota
   tmin route list [--json]             List route assignments
   tmin route release <slot>            Release a route slot (must be offline)
+  tmin route policy <slot> [flags]     Set route access policy / inspector
+  tmin route share <slot> [--name N]   Create a route share token
   tmin config set server <url>         Set server address
   tmin config show                     Show config (secrets redacted)
   tmin doctor                          Connectivity diagnostics (no secrets printed)
@@ -234,7 +236,53 @@ async function main(): Promise<number> {
           console.log(json ? JSON.stringify({ ok: true }) : `Route slot ${slot} released.`);
           return 0;
         }
-        console.error("Usage: tmin route <list|release>");
+        if (sub === "policy") {
+          const slot = Number(rest[1]);
+          if (![1, 2, 3].includes(slot)) {
+            console.error("Usage: tmin route policy <1|2|3> --mode <public|basic|bearer|ip_allowlist|share_token> [--user U] [--secret S] [--allowlist a,b] [--inspector on|off]");
+            return 2;
+          }
+          const list = await api<{ routes: Array<{ id: string; slot: number }> }>(cfg, "GET", "/api/v1/me/routes");
+          const route = list.data.routes.find((x) => x.slot === slot);
+          if (!route) {
+            console.error(`No route assigned for slot ${slot}.`);
+            return 1;
+          }
+          const body: Record<string, unknown> = {};
+          const mode = pick(rest, "--mode", "-m");
+          const basicUser = pick(rest, "--user", "-u");
+          const secret = pick(rest, "--secret");
+          const allow = pick(rest, "--allowlist");
+          const insp = pick(rest, "--inspector");
+          if (mode) body.mode = mode;
+          if (basicUser) body.basicUser = basicUser;
+          if (secret) body.secret = secret;
+          if (allow !== null) body.allowlist = allow.split(",").map((x) => x.trim()).filter(Boolean);
+          if (insp === "on" || insp === "true") body.inspectorEnabled = true;
+          if (insp === "off" || insp === "false") body.inspectorEnabled = false;
+          const res = await api<{ route: { path: string; policy: { mode: string }; inspectorEnabled: boolean } }>(cfg, "PATCH", `/api/v1/routes/${route.id}/policy`, body);
+          console.log(json ? JSON.stringify(res.data) : `Route ${res.data.route.path}: policy=${res.data.route.policy.mode}, inspector=${res.data.route.inspectorEnabled ? "on" : "off"}`);
+          return 0;
+        }
+        if (sub === "share") {
+          const slot = Number(rest[1]);
+          if (![1, 2, 3].includes(slot)) {
+            console.error("Usage: tmin route share <1|2|3> [--name N] [--days D]");
+            return 2;
+          }
+          const list = await api<{ routes: Array<{ id: string; slot: number; publicUrl: string }> }>(cfg, "GET", "/api/v1/me/routes");
+          const route = list.data.routes.find((x) => x.slot === slot);
+          if (!route) {
+            console.error(`No route assigned for slot ${slot}.`);
+            return 1;
+          }
+          const name = pick(rest, "--name", "-n") || "cli-share";
+          const days = pick(rest, "--days", "-d");
+          const r = await api<{ secret: string }>(cfg, "POST", `/api/v1/routes/${route.id}/share-tokens`, { name, ...(days ? { expiresInDays: Number(days) } : {}) });
+          console.log(json ? JSON.stringify(r.data) : `Share URL (copy now):\n${route.publicUrl}?tmin_share=${r.data.secret}`);
+          return 0;
+        }
+        console.error("Usage: tmin route <list|release|policy|share>");
         return 2;
       }
 

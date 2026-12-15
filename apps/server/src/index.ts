@@ -9,6 +9,8 @@ import { handlePublicRequest, handlePublicUpgrade, SYSTEM_PREFIXES } from "./gat
 import { handleAuth } from "./api/auth";
 import { handleApi } from "./api/resources";
 import { handleAdmin } from "./api/admin";
+import { handleInspector } from "./api/inspector";
+import { handleWebhooks } from "./api/webhooks";
 import { buildOpenApi } from "./api/openapi";
 import { sendJson, sendError, clientIp } from "./http";
 import { servePage, serveAsset, pageFor } from "./web/static";
@@ -26,6 +28,15 @@ export interface Started {
 export async function start(): Promise<Started> {
   const cfg = loadConfig();
   const store = await Store.open(cfg.dataDir, cfg.dataFile);
+  // Restore persisted admin quota overrides if present.
+  const q = store.db.settings.quotas;
+  if (q) {
+    if (typeof q.freeMaxConcurrentTunnels === "number") cfg.freeMaxConcurrentTunnels = q.freeMaxConcurrentTunnels;
+    if (typeof q.freeUploadLimitBytes === "number") cfg.freeUploadLimitBytes = q.freeUploadLimitBytes;
+    if (typeof q.freeDownloadLimitBytes === "number") cfg.freeDownloadLimitBytes = q.freeDownloadLimitBytes;
+    if (typeof q.anonymousTtlSeconds === "number") cfg.anonymousTtlSeconds = q.anonymousTtlSeconds;
+    if (typeof q.usageWarnPercent === "number") cfg.usageWarnPercent = q.usageWarnPercent;
+  }
   recoverAfterRestart(store);
   await bootstrapAdmin(store, cfg);
   // MAINTENANCE_MODE=true starts the server closed to public tunnel traffic
@@ -64,8 +75,11 @@ export async function start(): Promise<Started> {
     });
   });
 
-  const tunnelWss = new WebSocketServer({ noServer: true });
-  const publicWss = new WebSocketServer({ noServer: true });
+  server.requestTimeout = Math.max(cfg.requestTimeoutMs + 15_000, 45_000);
+  server.headersTimeout = 30_000;
+
+  const tunnelWss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
+  const publicWss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 
   server.on("upgrade", (req, socket, head) => {
     const url = req.url || "/";
@@ -130,6 +144,8 @@ export async function start(): Promise<Started> {
       if (await handleAuth(req, res, store, cfg, pathname, requestId)) return;
       if (await handleDevice(req, res, store, cfg, pathname, requestId)) return;
       if (await handleApi(req, res, store, cfg, pathname, requestId)) return;
+      if (await handleInspector(req, res, store, cfg, pathname, query, requestId)) return;
+      if (await handleWebhooks(req, res, store, cfg, pathname, requestId)) return;
       if (await handleAdmin(req, res, store, cfg, pathname, query, requestId)) return;
       if (method === "GET" && pathname === "/api/v1/openapi.json") {
         sendJson(res, 200, buildOpenApi(cfg.publicBaseUrl), requestId);

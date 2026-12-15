@@ -54,12 +54,29 @@ describe("openapi sync", () => {
     });
     const tunnelId = "tun_spec";
     const sessId = ((await http(s.base, "GET", "/api/v1/sessions", { cookie })).json as { sessions: Array<{ id: string }> }).sessions[0].id;
+    const shr = await post(s.base, `/api/v1/routes/${routeId}/share-tokens`, { name: "spec-share" }, { cookie });
+    const shareTokenId = (shr.json as { shareToken: { id: string } }).shareToken.id;
+    s.store.db.inspector.push({
+      id: "insp_spec", at: now, requestId: "req_spec", tunnelId, routeId, userId: me.user.id,
+      method: "GET", path: "/echo", status: 200, ms: 5, clientIp: "127.0.0.1",
+      reqHeaders: {}, resHeaders: {}, reqPreview: "", resPreview: "ok", upBytes: 0, downBytes: 2, replayable: true,
+    });
+    const inspId = "insp_spec";
+    const wh = await post(s.base, "/api/v1/webhooks", { url: "https://example.com/hook" }, { cookie });
+    const webhookId = (wh.json as { webhook: { id: string } }).webhook.id;
 
     const fill = (p: string) =>
       p.replace("/api/v1/tokens/{id}", `/api/v1/tokens/${tokenId}`)
         .replace("/api/v1/tunnels/{id}/metrics", `/api/v1/tunnels/${tunnelId}/metrics`)
         .replace("/api/v1/tunnels/{id}", `/api/v1/tunnels/${tunnelId}`)
+        .replace(`/api/v1/routes/{id}/share-tokens/{tokenId}`, `/api/v1/routes/${routeId}/share-tokens/${shareTokenId}`)
+        .replace("/api/v1/routes/{id}/share-tokens", `/api/v1/routes/${routeId}/share-tokens`)
+        .replace("/api/v1/routes/{id}/policy", `/api/v1/routes/${routeId}/policy`)
         .replace("/api/v1/routes/{id}", `/api/v1/routes/${routeId}`)
+        .replace("/api/v1/inspector/requests/{id}/replay", `/api/v1/inspector/requests/${inspId}/replay`)
+        .replace("/api/v1/inspector/requests/{id}", `/api/v1/inspector/requests/${inspId}`)
+        .replace("/api/v1/webhooks/{id}/test", `/api/v1/webhooks/${webhookId}/test`)
+        .replace("/api/v1/webhooks/{id}", `/api/v1/webhooks/${webhookId}`)
         .replace("/api/v1/sessions/{id}", `/api/v1/sessions/${sessId}`)
         .replace("/api/v1/admin/users/{id}/status", `/api/v1/admin/users/${admin.id}/status`)
         .replace("/api/v1/admin/users/{id}/limits", `/api/v1/admin/users/${admin.id}/limits`)
@@ -80,6 +97,9 @@ describe("openapi sync", () => {
       "POST /api/v1/tokens": { name: "x" },
       "POST /api/v1/tunnels": { slot: 1 },
       "POST /api/v1/routes": { slot: 2 },
+      "PATCH /api/v1/routes/{id}/policy": { mode: "public" },
+      "POST /api/v1/routes/{id}/share-tokens": { name: "s2" },
+      "POST /api/v1/webhooks": { url: "https://example.com/hook2" },
       "PATCH /api/v1/admin/users/{id}/status": { status: "active" },
       "PATCH /api/v1/admin/users/{id}/limits": { maxTunnels: 3 },
       "PATCH /api/v1/admin/users/{id}/role": { role: "user" },

@@ -43,10 +43,11 @@
 
 ## Known limitations (honest list)
 
-- **No per-route access policies yet** (basic-auth/bearer/IP allowlist/share tokens are Milestone H). A public URL currently means public access — do not expose sensitive apps expecting URL secrecy.
+- **Routes default to `public` unless configured:** Per-route access policies (`basic`, `bearer`, `ip_allowlist`, `share_token`) are implemented and enforced server-side when enabled via `/dashboard`, CLI (`tmin route policy`), or API (`PATCH /api/v1/routes/:id/policy`).
+- **Private signup gate (`REQUIRE_APPROVAL=true`):** New registrations start in `pending` and cannot create tokens or named tunnels until approved by an admin.
 - **Custom domains not implemented.**
-- **Single-instance only.** Do not run behind a load balancer with multiple app instances: live registry is process-local.
-- Admin global quota `PATCH` is runtime-only (not persisted across restarts).
+- **Single-instance / single-DO only.** Do not run behind a load balancer with multiple Node app instances: live registry is process-local (Cloudflare uses a single global `TminHub` Durable Object).
+- Admin global quota `PATCH` is persisted in `db.settings.quotas` (Node) and DO SQLite (Cloudflare).
 - Password reset requires email delivery integration (dev mode returns the token when `NODE_ENV!=production`); plan accordingly for production.
 - Anonymous resume secrets are process-local (restart invalidates pending resumes; sessions still expire correctly).
 - No 2FA, no email verification enforcement (optional email stored only).

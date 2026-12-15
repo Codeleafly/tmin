@@ -36,8 +36,25 @@ export async function handleAuth(
         username: body.username as string,
         email: body.email as string,
         password: body.password as string,
+        status: cfg.requireApproval ? "pending" : "active",
       });
-      audit(store, { actor: user.usernameLower, action: "auth.register", target: user.id, result: "ok", ip });
+      audit(store, { actor: user.usernameLower, action: "auth.register", target: `${user.id}:${user.status}`, result: "ok", ip });
+      // Auto-sign-in browser session so pending users land on /pending immediately.
+      const { secret, hash } = newSessionToken();
+      const now = Date.now();
+      await store.tx(() => {
+        store.db.sessions.push({
+          id: newId("ses"),
+          userId: user.id,
+          tokenHash: hash,
+          createdAt: now,
+          expiresAt: sessionExpiry(now),
+          ip,
+          ua: String(req.headers["user-agent"] || "").slice(0, 256),
+          revokedAt: null,
+        });
+      });
+      res.setHeader("set-cookie", buildSessionCookie(secret, secure));
       sendJson(res, 201, { user: publicUser(user, cfg) }, requestId);
     } catch (e: unknown) {
       const code = errCode(e) as Parameters<typeof sendError>[1];
@@ -54,7 +71,7 @@ export async function handleAuth(
       return true;
     }
     const user = findUserByLogin(store, body.login as string);
-    const ok = user && user.status === "active" && (await verifyPassword(body.password as string, user.passwordHash));
+    const ok = user && user.status !== "suspended" && (await verifyPassword(body.password as string, user.passwordHash));
     if (!ok) {
       // Generic response: no account enumeration.
       audit(store, { actor: String(body.login).slice(0, 64), action: "auth.login", target: "-", result: "denied", ip });
@@ -181,6 +198,11 @@ export async function handleAuth(
             // Keep the current session, revoke others.
             const cur = parseAuthCookie(req);
             if (!cur || s.tokenHash !== sha256Hex(cur)) s.revokedAt = Date.now();
+          }
+        }
+        if (body.revokeTokens === true) {
+          for (const t of store.db.tokens) {
+            if (t.userId === ctx.user!.id && t.revokedAt === null) t.revokedAt = Date.now();
           }
         }
       });

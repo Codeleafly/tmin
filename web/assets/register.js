@@ -39,8 +39,11 @@
     btn.disabled = true;
     btn.textContent = "Creating account…";
     try {
-      await Tm.api.post("/api/v1/auth/register", { username, email, password });
-      await Tm.api.post("/api/v1/auth/login", { login: username, password });
+      const reg = await Tm.api.post("/api/v1/auth/register", { username, email, password });
+      if (reg.user && reg.user.status === "pending") {
+        location.replace("/pending");
+        return;
+      }
       location.replace("/dashboard");
     } catch (err) {
       showError(err.message || "Registration failed.");

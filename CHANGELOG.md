@@ -1,5 +1,14 @@
 # CHANGELOG.md — user-visible changes
 
+## 1.0.0 — Cloudflare Workers, Private Mode & Production Release
+
+### Cloudflare Workers & Private Mode
+- Added `apps/worker` + `wrangler.toml`: Cloudflare Worker + `TminHub` SQLite Durable Object + `[assets]` (`web/`) with zero external npm dependencies, live at `https://tmin.ziprecovery2024-dbc.workers.dev`.
+- Private registration gate (`REQUIRE_APPROVAL=true`): new signups enter `pending`, see `/pending` until approved in `/admin`, and receive `403 ACCOUNT_PENDING` on tokens, routes, device verify, and tunnels.
+- Reduced anonymous defaults (`ANONYMOUS_TUNNEL_TTL_SECONDS=600`, `ANONYMOUS_MAX_PER_IP=2`, `ANONYMOUS_ABUSE_BLOCK_SECONDS=900`, `ANONYMOUS_MAX_BODY_BYTES=524288`).
+- Implemented per-route access policies (`public`, `basic`, `bearer`, `ip_allowlist`, `share_token`) + custom headers, opt-in Request Inspector + live replay, signed webhooks (`HMAC-SHA256`), and persisted admin quota edits (`SCHEMA_VERSION = 5`).
+- Upgraded the web console (`/`, `/login`, `/register`, `/pending`, `/dashboard`, `/admin`, `/device`, `/docs`, `offline.html`) to a mobile-responsive Material You design; 72 automated tests + 20 smoke checks passing.
+
 ## 0.1.0 — initial release
 
 ### Server
@@ -66,6 +75,10 @@
   served through the static layer with the route path HTML-escaped. No HTML strings are generated
   inside `apps/server` anymore; if `web/` is unavailable the route falls back to a JSON
   `ROUTE_OFFLINE` error.
+
+### Documentation & `/docs` UI (unreleased)
+- Redesigned `/docs` (`web/docs.html`) with Tailwind CSS CDN using a Material You (MD3) tonal design, Light/Dark theme toggle, live search (`/` shortcut), filterable REST API endpoint table (all 45 routes), complete CLI reference (`--target-host`, `--anon`, `--json`, `TMIN_SERVER`, `TMIN_TOKEN`), full environment variable table, and error-code reference.
+- Audited and fixed doc/comment mismatches: clarified that `change-password` revokes other browser sessions (while `reset-password` revokes both sessions and API tokens) in `web/dashboard.html`, updated `deployment/Caddyfile` from the removed `tmin:8080` Docker hostname to `127.0.0.1:8080`, fixed `db/store.ts` and `DECISIONS.md` stale references (`docs/migrations-postgres.md` and migration comment `v1 -> v4`), and documented `TMIN_SERVER`/`TMIN_TOKEN` in `.env.example` and `README.md`.
 
 ### Known at release
 - Single-server mode only; custom domains, per-route access policies, request inspector, email delivery, TCP tunnels: planned (see PLAN.md Milestone H).

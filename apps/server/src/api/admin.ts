@@ -71,19 +71,19 @@ export async function handleAdmin(
     // PATCH status
     if (method === "PATCH" && sub === "/status") {
       const st = isRecord(body) ? body.status : undefined;
-      if (st !== "active" && st !== "suspended") {
-        sendError(res, "BAD_REQUEST", "status must be active or suspended.", undefined, requestId);
+      if (st !== "active" && st !== "suspended" && st !== "pending") {
+        sendError(res, "BAD_REQUEST", "status must be active, pending, or suspended.", undefined, requestId);
         return true;
       }
       await store.tx(() => {
         target.status = st;
         target.updatedAt = Date.now();
-        if (st === "suspended") {
-          // Suspended: kill live tunnels immediately.
+        if (st !== "active") {
+          // Non-active: kill live tunnels immediately.
           for (const t of allLive().filter((l) => l.userId === target.id)) {
             try {
-              t.ws.send(JSON.stringify({ type: "shutdown", reason: "Account suspended.", reconnectMs: 0 }));
-              t.ws.close(4403, "suspended");
+              t.ws.send(JSON.stringify({ type: "shutdown", reason: st === "pending" ? "Account pending approval." : "Account suspended.", reconnectMs: 0 }));
+              t.ws.close(4403, st);
             } catch {
               undefined;
             }
@@ -368,6 +368,15 @@ export async function handleAdmin(
         sendError(res, "BAD_REQUEST", (e as Error).message, undefined, requestId);
         return true;
       }
+      await store.tx(() => {
+        store.db.settings.quotas = {
+          freeMaxConcurrentTunnels: cfg.freeMaxConcurrentTunnels,
+          freeUploadLimitBytes: cfg.freeUploadLimitBytes,
+          freeDownloadLimitBytes: cfg.freeDownloadLimitBytes,
+          anonymousTtlSeconds: cfg.anonymousTtlSeconds,
+          usageWarnPercent: cfg.usageWarnPercent,
+        };
+      });
       audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.config.quotas", target: "global", result: "ok", ip });
       sendJson(res, 200, {
         quotas: {
@@ -401,7 +410,12 @@ export async function handleAdmin(
         ok: true,
         uptimeSeconds: Math.floor(process.uptime()),
         liveTunnels: liveCount(),
-        db: { users: store.db.users.length, routes: store.db.routes.length, usageRows: store.db.usage.length },
+        db: {
+          users: store.db.users.length,
+          pendingUsers: store.db.users.filter((u) => u.status === "pending").length,
+          routes: store.db.routes.length,
+          usageRows: store.db.usage.length,
+        },
         maintenanceMode: store.db.settings.maintenanceMode,
       },
     }, requestId);

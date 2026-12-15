@@ -112,6 +112,14 @@ export function sweepOnce(store: Store, cfg: AppConfig, now = Date.now()): { exp
     const devCut = now - 3600_000;
     store.db.deviceAuths = store.db.deviceAuths.filter((d) => d.expiresAt > devCut);
   }
+  // Prune old sessions & used/expired password resets (keep 24h after expiry/revoke).
+  const authCut = now - 86400_000;
+  if (store.db.sessions.length > 0) {
+    store.db.sessions = store.db.sessions.filter((s) => s.expiresAt > authCut && (s.revokedAt === null || s.revokedAt > authCut));
+  }
+  if (store.db.resets.length > 0) {
+    store.db.resets = store.db.resets.filter((r) => r.expiresAt > authCut && (r.usedAt === null || r.usedAt > authCut));
+  }
   if (expiredAnon || staleClosed) {
     logger.info("sweeper", { expiredAnon, staleClosed });
     store.markDirty();

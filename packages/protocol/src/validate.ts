@@ -1,4 +1,4 @@
-import { isRecord, str, num, int, port } from "../../shared/src/index";
+import { isRecord, str, num, int, port } from "../../shared/src/validate";
 import type { ClientFrame, ServerFrame } from "./messages";
 
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);

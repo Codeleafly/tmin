@@ -31,7 +31,7 @@
 4. Owner lookup: DB route row (`usernameLower + slot`) → owner account (status checked). Anonymous paths (`/a-…`) resolve against `anonSessions` with authoritative `expiresAt`.
 5. Quota gate (fail-closed): daily upload/download totals vs. limits (admins uncapped).
 6. Live registry (`tunnels/registry.ts`) returns the in-memory tunnel **only if a WS is connected**. No live tunnel ⇒ offline page (502, served from `web/offline.html` via `serveOffline()`) — never a different account's app.
-7. Body read bounded → `dispatchToTunnel()` frames: `request_head` + `request_chunk*` (48 KB, base64). Per-tunnel concurrency cap (`MAX_CONCURRENT_PER_TUNNEL`, default 50) and request timeout apply.
+7. Body read bounded (`MAX_BODY_BYTES`, 10 MiB default; CLI `forward.ts` also caps reassembly at 10 MiB) → `dispatchToTunnel()` frames: `request_head` + `request_chunk*` (48 KB, base64). Per-tunnel concurrency cap (`MAX_CONCURRENT_PER_TUNNEL`, default 50) and request timeout apply.
 8. CLI reassembles, re-frames deterministically (`content-length` recomputed), calls local app, streams back `response_head/chunk*/end`.
 9. Server completes the public response, meters bytes, writes a request-log row (bounded).
 

@@ -86,6 +86,16 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
       let registered: { tunnelId: string; routePath: string; publicUrl: string; expiresAt: number | null; anonymous: boolean } | null = null;
       let helloOk = false;
       let countdown: NodeJS.Timeout | null = null;
+      let lastServerBeat = Date.now();
+      const beatTimer = setInterval(() => {
+        if (ws.readyState !== 1) return;
+        if (Date.now() - lastServerBeat > 65_000) {
+          try { ws.close(4408, "heartbeat-timeout"); } catch { undefined; }
+          return;
+        }
+        ws.send(JSON.stringify({ type: "heartbeat", at: Date.now() }));
+      }, 20_000);
+      beatTimer.unref?.();
 
       const fail = (msg: string) => {
         out(o.json, { event: "error", message: msg }, `Error: ${msg}`);
@@ -106,14 +116,14 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
             type: "hello",
             protocolVersion: PROTOCOL_VERSION,
             auth: resume ? { mode: "anonymous", resumeToken: resume } : { mode: "anonymous" },
-            clientVersion: "cli/0.1.0",
+            clientVersion: "cli/1.0.0",
           }));
         } else {
           ws.send(JSON.stringify({
             type: "hello",
             protocolVersion: PROTOCOL_VERSION,
             auth: { mode: "token", token: c.token },
-            clientVersion: "cli/0.1.0",
+            clientVersion: "cli/1.0.0",
           }));
         }
         setTimeout(() => {
@@ -237,7 +247,11 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
             break;
           }
           case "heartbeat":
+            lastServerBeat = Date.now();
             ws.send(JSON.stringify({ type: "heartbeat", at: Date.now() }));
+            break;
+          case "heartbeat_ack":
+            lastServerBeat = Date.now();
             break;
           case "shutdown": {
             out(o.json, { event: "shutdown", reason: frame.reason }, `Server: ${frame.reason}`);
@@ -279,6 +293,7 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
       });
 
       ws.on("close", () => {
+        clearInterval(beatTimer);
         if (countdown) clearInterval(countdown);
         if (stopped) return;
         if (!registered) {
@@ -391,6 +406,7 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
 
 function friendly(code: string, msg: string): string {
   if (code === "TUNNEL_LIMIT_REACHED") return "Free accounts can run a maximum of 3 active tunnels. Stop one first.";
+  if (code === "ACCOUNT_PENDING") return "Account is pending administrator approval. Visit /pending or ask your admin to approve.";
   if (code === "ANON_EXPIRED") return "Anonymous session expired. Start a new tunnel or run `tmin login` for permanent URLs.";
   if (code === "TOKEN_REVOKED") return "Saved login is invalid. Run `tmin login` again.";
   if (code === "PROTOCOL_VERSION_MISMATCH") return "CLI/server protocol mismatch. Update tmin.";

@@ -71,7 +71,7 @@ export function resolveAuth(store: Store, req: IncomingMessage, now = Date.now()
   const sess = store.db.sessions.find((s) => s.tokenHash === hash);
   if (!sess || sess.revokedAt !== null || sess.expiresAt <= now) return empty;
   const user = store.db.users.find((u) => u.id === sess.userId);
-  if (!user || user.status !== "active") return empty;
+  if (!user || user.status === "suspended") return empty;
   return { user, via: "session", tokenId: null };
 }
 
@@ -82,8 +82,19 @@ export function requireUser(ctx: AuthContext): UserRow {
   return ctx.user;
 }
 
-export function requireAdmin(ctx: AuthContext): UserRow {
+export function requireActiveUser(ctx: AuthContext): UserRow {
   const u = requireUser(ctx);
+  if (u.status === "pending") {
+    throw Object.assign(new Error("Account pending administrator approval."), { code: "ACCOUNT_PENDING" });
+  }
+  if (u.status !== "active") {
+    throw Object.assign(new Error("Account suspended."), { code: "ACCOUNT_SUSPENDED" });
+  }
+  return u;
+}
+
+export function requireAdmin(ctx: AuthContext): UserRow {
+  const u = requireActiveUser(ctx);
   if (u.role !== "admin") {
     throw Object.assign(new Error("Administrator access required."), { code: "FORBIDDEN" });
   }

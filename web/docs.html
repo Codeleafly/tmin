@@ -1,272 +1,1041 @@
 <!doctype html>
-<html lang="en" class="scroll-pt-24">
+<html lang="en" class="dark scroll-pt-24">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Docs · tmin</title>
+<meta name="description" content="Complete reference for tmin v{{version}}: CLI commands, device login, REST API, environment variables, quotas, security, and self-hosted deployment.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2334d399'/%3E%3Cpath d='M9 12h14M16 12v9' stroke='%23022c22' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <script src="https://cdn.tailwindcss.com"></script>
 <script>
-tailwind.config = { theme: { extend: {
-  colors: { brand: { 300: "#6ee7b7", 400: "#34d399", 500: "#10b981", 600: "#059669" } },
-  fontFamily: { mono: ["ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "monospace"] },
-} } };
+tailwind.config = {
+  darkMode: "class",
+  theme: {
+    extend: {
+      colors: {
+        brand: { 300: "#6ee7b7", 400: "#34d399", 500: "#10b981", 600: "#059669" },
+        md3: {
+          bg: "#0b1116",
+          surfaceLow: "#10181f",
+          surface: "#151f28",
+          surfaceHigh: "#1c2834",
+          surfaceHighest: "#233140",
+          lightBg: "#f3f7f4",
+          lightSurface: "#ffffff",
+          lightSurfaceLow: "#e8f0ec",
+          lightSurfaceHigh: "#dce7e1"
+        }
+      },
+      fontFamily: {
+        sans: ["system-ui", "-apple-system", "Segoe UI", "Roboto", "Ubuntu", "Cantarell", "sans-serif"],
+        mono: ["ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "monospace"]
+      }
+    }
+  }
+};
 </script>
-<link rel="stylesheet" href="/assets/app.css">
+<style>
+  html { scroll-behavior: smooth; }
+  .m3-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.8125rem;
+    padding: 0.125rem 0.45rem;
+    border-radius: 0.5rem;
+  }
+  html.dark .m3-code {
+    background: rgba(16, 185, 129, 0.10);
+    color: #a7f3d0;
+    border: 1px solid rgba(52, 211, 153, 0.18);
+  }
+  html:not(.dark) .m3-code {
+    background: #e2efe8;
+    color: #065f46;
+    border: 1px solid rgba(5, 150, 105, 0.18);
+  }
+  .m3-pre-wrap { position: relative; }
+  .m3-nav-link.active {
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399;
+    font-weight: 600;
+  }
+  html:not(.dark) .m3-nav-link.active {
+    background: #ccebd9;
+    color: #064e3b;
+  }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  html.dark ::-webkit-scrollbar-track { background: #0b1116; }
+  html.dark ::-webkit-scrollbar-thumb { background: #233140; border-radius: 999px; }
+  html:not(.dark) ::-webkit-scrollbar-track { background: #f3f7f4; }
+  html:not(.dark) ::-webkit-scrollbar-thumb { background: #c5d6cd; border-radius: 999px; }
+</style>
 <script src="/assets/app.js" defer></script>
 </head>
-<body class="min-h-screen bg-slate-950 text-slate-300 antialiased">
+<body class="min-h-screen bg-md3-lightBg text-slate-800 antialiased transition-colors duration-200 dark:bg-md3-bg dark:text-slate-200">
 
-<header class="sticky top-0 z-40 border-b border-white/10 bg-slate-950/80 backdrop-blur">
-  <nav class="relative mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
-    <a href="/" class="flex items-center gap-2.5 font-semibold text-white">
-      <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-brand-400 to-cyan-400 text-slate-950">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 8h14M12 8v11"/></svg>
-      </span>
-      <span class="text-lg tracking-tight">tmin</span>
-      <span class="ml-1 rounded-full border border-white/15 px-2 py-0.5 text-[11px] font-normal text-slate-400">docs</span>
-    </a>
-    <div class="hidden items-center gap-6 text-sm md:flex">
-      <a href="/dashboard" class="hover:text-white">Dashboard</a>
-      <a href="/admin" class="hover:text-white">Admin</a>
-      <a href="/openapi.json" class="hover:text-white">OpenAPI</a>
-      <a href="/login" class="hover:text-white">Log in</a>
+<!-- Material You Top App Bar -->
+<header class="sticky top-0 z-40 border-b border-slate-900/10 bg-md3-lightBg/85 backdrop-blur-xl dark:border-white/[0.08] dark:bg-md3-bg/85">
+  <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+    <div class="flex items-center gap-3">
+      <a href="/" class="flex items-center gap-2.5 font-semibold text-slate-900 dark:text-white">
+        <span class="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-400 to-cyan-400 text-slate-950 shadow-sm">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 8h14M12 8v11"/></svg>
+        </span>
+        <span class="text-lg tracking-tight">tmin</span>
+      </a>
+      <span class="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-emerald-700 dark:text-brand-300">DOCS v{{version}}</span>
     </div>
-    <button id="navBtn" class="rounded-lg border border-white/15 p-2 text-slate-300 md:hidden" aria-label="Menu">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-    </button>
-  </nav>
-  <div id="navMenu" class="hidden border-t border-white/10 px-4 py-4 md:hidden">
-    <div class="flex flex-col gap-1 text-sm">
-      <a href="/dashboard" class="rounded-lg px-3 py-2.5 text-slate-300 hover:bg-white/5">Dashboard</a>
-      <a href="/admin" class="rounded-lg px-3 py-2.5 text-slate-300 hover:bg-white/5">Admin</a>
-      <a href="/openapi.json" class="rounded-lg px-3 py-2.5 text-slate-300 hover:bg-white/5">OpenAPI</a>
-      <a href="/login" class="rounded-lg px-3 py-2.5 text-slate-300 hover:bg-white/5">Log in</a>
+
+    <!-- Live Search Input -->
+    <div class="hidden flex-1 max-w-md md:block">
+      <label for="docSearch" class="sr-only">Search documentation</label>
+      <div class="relative flex items-center">
+        <svg class="pointer-events-none absolute left-3.5 text-slate-400" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+        <input id="docSearch" type="search" placeholder="Search commands, endpoints, env vars…" class="w-full rounded-full border border-slate-900/10 bg-white/90 py-2 pl-9 pr-14 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-white/10 dark:bg-md3-surface dark:text-slate-100 dark:placeholder-slate-500">
+        <kbd class="pointer-events-none absolute right-3 rounded-md border border-slate-900/10 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:border-white/10 dark:bg-md3-surfaceHigh dark:text-slate-400">/</kbd>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <div class="hidden items-center gap-1 text-sm lg:flex">
+        <a href="/dashboard" class="rounded-full px-3.5 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.06] dark:hover:text-white">Dashboard</a>
+        <a href="/admin" class="rounded-full px-3.5 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.06] dark:hover:text-white">Admin</a>
+        <a href="/openapi.json" class="rounded-full px-3.5 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.06] dark:hover:text-white">OpenAPI</a>
+        <a href="/login" class="ml-1 rounded-full bg-emerald-600 px-4 py-1.5 font-medium text-white transition hover:bg-emerald-500 dark:bg-brand-400 dark:text-slate-950 dark:hover:bg-brand-300">Log in</a>
+      </div>
+
+      <!-- Theme Toggle (Material You Dark / Light) -->
+      <button id="themeToggle" type="button" aria-label="Toggle light or dark theme" title="Toggle Light / Dark theme" class="flex h-9 w-9 items-center justify-center rounded-full border border-slate-900/10 bg-white/80 text-slate-700 transition hover:bg-slate-100 dark:border-white/10 dark:bg-md3-surface dark:text-slate-300 dark:hover:bg-md3-surfaceHigh">
+        <svg id="iconSun" class="hidden dark:block" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <svg id="iconMoon" class="block dark:hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+      </button>
+
+      <button id="navBtn" type="button" class="flex h-9 w-9 items-center justify-center rounded-full border border-slate-900/10 bg-white/80 text-slate-700 lg:hidden dark:border-white/10 dark:bg-md3-surface dark:text-slate-300" aria-label="Menu">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Mobile Nav + Mobile Search -->
+  <div id="navMenu" class="hidden border-t border-slate-900/10 bg-md3-lightSurfaceLow px-4 py-4 lg:hidden dark:border-white/[0.08] dark:bg-md3-surfaceLow">
+    <div class="mb-3 md:hidden">
+      <input id="docSearchMobile" type="search" placeholder="Filter docs…" class="w-full rounded-full border border-slate-900/10 bg-white px-4 py-2 text-sm text-slate-900 outline-none dark:border-white/10 dark:bg-md3-surface dark:text-slate-100">
+    </div>
+    <div class="grid grid-cols-2 gap-1.5 text-sm">
+      <a href="/dashboard" class="rounded-2xl px-3 py-2 text-slate-700 hover:bg-slate-900/5 dark:text-slate-200 dark:hover:bg-white/5">Dashboard</a>
+      <a href="/admin" class="rounded-2xl px-3 py-2 text-slate-700 hover:bg-slate-900/5 dark:text-slate-200 dark:hover:bg-white/5">Admin</a>
+      <a href="/openapi.json" class="rounded-2xl px-3 py-2 text-slate-700 hover:bg-slate-900/5 dark:text-slate-200 dark:hover:bg-white/5">OpenAPI JSON</a>
+      <a href="/login" class="rounded-2xl px-3 py-2 font-medium text-emerald-700 hover:bg-emerald-500/10 dark:text-brand-300">Log in</a>
+    </div>
+    <div class="mt-3 border-t border-slate-900/10 pt-3 dark:border-white/[0.08]">
+      <div class="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Jump to section</div>
+      <div class="flex flex-wrap gap-1.5 text-xs">
+        <a href="#start" class="m3-mob-link rounded-full bg-white px-3 py-1.5 dark:bg-md3-surface">Getting started</a>
+        <a href="#accounts" class="m3-mob-link rounded-full bg-white px-3 py-1.5 dark:bg-md3-surface">Approval</a>
+        <a href="#anon" class="m3-mob-link rounded-full bg-white px-3 py-1.5 dark:bg-md3-surface">Anonymous</a>
+        <a href="#access" class="m3-mob-link rounded-full bg-white px-3 py-1.5 dark:bg-md3-surface">Policies &amp; Inspector</a>
+        <a href="#cli-ref" class="m3-mob-link rounded-full bg-white px-3 py-1.5 dark:bg-md3-surface">CLI</a>
+        <a href="#api" class="m3-mob-link rounded-full bg-white px-3 py-1.5 dark:bg-md3-surface">REST API</a>
+        <a href="#env" class="m3-mob-link rounded-full bg-white px-3 py-1.5 dark:bg-md3-surface">Env vars</a>
+        <a href="#deploy" class="m3-mob-link rounded-full bg-white px-3 py-1.5 dark:bg-md3-surface">Cloudflare &amp; Deploy</a>
+        <a href="#admin" class="m3-mob-link rounded-full bg-white px-3 py-1.5 dark:bg-md3-surface">Admin</a>
+        <a href="#roadmap" class="m3-mob-link rounded-full bg-white px-3 py-1.5 dark:bg-md3-surface">Limitations</a>
+      </div>
     </div>
   </div>
 </header>
 
-<div class="mx-auto grid max-w-6xl gap-8 px-4 py-8 lg:grid-cols-[230px_1fr]">
+<div class="mx-auto grid max-w-7xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[260px_1fr]">
+
+  <!-- Material You Sticky Navigation Rail -->
   <aside class="hidden lg:block">
-    <div class="sticky top-20 max-h-[calc(100vh-6rem)] overflow-auto pr-2 text-sm">
-      <div class="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Contents</div>
-      <nav class="flex flex-col gap-0.5">
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#start">Getting started</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#arch">Architecture</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#install">Installation</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#cli">CLI installation</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#accounts">Accounts</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#device">CLI login (device flow)</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#tokens">API tokens</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#anon">Anonymous tunnels</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#named">Named URLs</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#slots">Tunnels &amp; slots</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#forwarding">Forwarding</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#auth">Authentication</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#api">REST API</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#quotas">Quotas</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#access">Access protection</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#domains">Custom domains</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#env">Environment</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#deploy">Deployment</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#tls">TLS and DNS</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#admin">Administration</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#ui">Web dashboard</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#security">Security</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#trouble">Troubleshooting</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#monitor">Monitoring</a>
-        <a class="rounded-md px-2.5 py-1.5 text-slate-400 hover:bg-white/5 hover:text-white" href="#faq">FAQ</a>
-      </nav>
+    <div class="sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto pr-2 text-[13px]">
+      <div class="space-y-5">
+        <div>
+          <div class="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Quickstart</div>
+          <nav class="flex flex-col gap-0.5">
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#start">Getting started</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#arch">Architecture</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#install">Server installation</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#cli">CLI installation</a>
+          </nav>
+        </div>
+        <div>
+          <div class="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Identity &amp; Tunnels</div>
+          <nav class="flex flex-col gap-0.5">
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#accounts">Accounts &amp; usernames</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#device">CLI login (device flow)</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#tokens">API tokens</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#anon">Anonymous tunnels</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#named">Named URLs</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#slots">Tunnels &amp; slots</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#forwarding">HTTP &amp; WS forwarding</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#auth">Auth &amp; passwords</a>
+          </nav>
+        </div>
+        <div>
+          <div class="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Reference</div>
+          <nav class="flex flex-col gap-0.5">
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#cli-ref">CLI commands &amp; env</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#api">REST API reference</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#env">Environment variables</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#errors">Error codes</a>
+          </nav>
+        </div>
+        <div>
+          <div class="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Operations &amp; Roadmap</div>
+          <nav class="flex flex-col gap-0.5">
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#quotas">Bandwidth quotas</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#deploy">Deployment</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#tls">TLS &amp; reverse proxy</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#admin">Administration</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#ui">Web console</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#security">Security</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#monitor">Monitoring</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#trouble">Troubleshooting</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#access">Access &amp; domains (planned)</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#roadmap">Not implemented / Roadmap</a>
+            <a class="m3-nav-link rounded-full px-3 py-1.5 text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white" href="#faq">FAQ</a>
+          </nav>
+        </div>
+      </div>
     </div>
   </aside>
 
-  <main class="min-w-0">
-    <div class="mb-6">
-      <h1 class="text-3xl font-bold text-white">Documentation</h1>
-      <p class="mt-2 text-sm text-slate-400">tmin v{{version}} · self-hosted tunneling — server + CLI in one small package.</p>
+  <main class="min-w-0 space-y-5">
+
+    <!-- Mobile Sticky Section Strip -->
+    <div class="lg:hidden -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 text-xs">
+      <a href="#start" class="shrink-0 rounded-full border border-slate-900/10 bg-white px-3 py-1.5 font-medium text-slate-700 dark:border-white/10 dark:bg-md3-surface dark:text-slate-200">Quickstart</a>
+      <a href="#accounts" class="shrink-0 rounded-full border border-slate-900/10 bg-white px-3 py-1.5 font-medium text-slate-700 dark:border-white/10 dark:bg-md3-surface dark:text-slate-200">Private Approval</a>
+      <a href="#anon" class="shrink-0 rounded-full border border-slate-900/10 bg-white px-3 py-1.5 font-medium text-slate-700 dark:border-white/10 dark:bg-md3-surface dark:text-slate-200">Anonymous</a>
+      <a href="#access" class="shrink-0 rounded-full border border-slate-900/10 bg-white px-3 py-1.5 font-medium text-slate-700 dark:border-white/10 dark:bg-md3-surface dark:text-slate-200">Policies &amp; Inspector</a>
+      <a href="#cli-ref" class="shrink-0 rounded-full border border-slate-900/10 bg-white px-3 py-1.5 font-medium text-slate-700 dark:border-white/10 dark:bg-md3-surface dark:text-slate-200">CLI</a>
+      <a href="#api" class="shrink-0 rounded-full border border-slate-900/10 bg-white px-3 py-1.5 font-medium text-slate-700 dark:border-white/10 dark:bg-md3-surface dark:text-slate-200">REST API</a>
+      <a href="#env" class="shrink-0 rounded-full border border-slate-900/10 bg-white px-3 py-1.5 font-medium text-slate-700 dark:border-white/10 dark:bg-md3-surface dark:text-slate-200">Env</a>
+      <a href="#deploy" class="shrink-0 rounded-full border border-slate-900/10 bg-white px-3 py-1.5 font-medium text-slate-700 dark:border-white/10 dark:bg-md3-surface dark:text-slate-200">Cloudflare</a>
     </div>
 
-    <section id="start" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Getting started</h2>
-      <p class="mt-2 text-sm leading-relaxed">Run your own server (see <a href="#deploy" class="text-brand-300 hover:text-brand-400">deployment</a>), then:</p>
-      <pre class="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 font-mono text-[13px] leading-relaxed text-slate-300">tmin config set server https://tunnel.example.com
-tmin http 3000 --anonymous   <span class="text-slate-500"># instant short-lived link (default {{anonTtlMinutes}} min)</span>
+    <!-- Filter Status Banner (shown when searching) -->
+    <div id="searchBanner" class="hidden items-center justify-between rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-800 dark:text-brand-300">
+      <span id="searchCount">Showing matching sections</span>
+      <button id="clearSearch" type="button" class="rounded-full bg-emerald-600/20 px-3 py-1 text-xs font-medium hover:bg-emerald-600/30">Clear</button>
+    </div>
+
+    <!-- Material You Hero Header Container -->
+    <div class="relative overflow-hidden rounded-3xl border border-emerald-900/10 bg-gradient-to-br from-emerald-50 via-white to-cyan-50/70 p-7 sm:p-9 dark:border-white/[0.08] dark:from-md3-surfaceHigh dark:via-md3-surface dark:to-emerald-950/30">
+      <div class="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-brand-400/15 blur-3xl"></div>
+      <div class="relative">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-600/15 px-3 py-1 font-medium text-emerald-800 dark:bg-brand-400/15 dark:text-brand-300">
+            <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-brand-400"></span>
+            tmin v{{version}}
+          </span>
+          <span class="rounded-full border border-slate-900/10 bg-white/70 px-3 py-1 font-mono text-slate-600 dark:border-white/10 dark:bg-md3-bg/60 dark:text-slate-300">{{baseUrl}}</span>
+          <span class="rounded-full border border-slate-900/10 bg-white/70 px-3 py-1 text-slate-600 dark:border-white/10 dark:bg-md3-bg/60 dark:text-slate-400">Node &ge; 20 · ws-only</span>
+        </div>
+        <h1 class="mt-4 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white">Documentation</h1>
+        <p class="mt-2.5 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+          Complete technical reference for <b class="font-semibold text-slate-900 dark:text-white">tmin</b> — the self-hosted tunneling platform with permanent <span class="m3-code">/username</span> routes, server-enforced anonymous links, WebSocket bridging, quotas, and a versioned REST API.
+        </p>
+        <div class="mt-5 flex flex-wrap gap-2 text-xs font-medium">
+          <a href="#start" class="rounded-full bg-emerald-600 px-4 py-2 text-white shadow-sm transition hover:bg-emerald-500 dark:bg-brand-400 dark:text-slate-950 dark:hover:bg-brand-300">Quickstart</a>
+          <a href="#cli-ref" class="rounded-full border border-slate-900/10 bg-white/80 px-4 py-2 text-slate-700 transition hover:bg-white dark:border-white/10 dark:bg-md3-surfaceHigh dark:text-slate-200 dark:hover:bg-md3-surfaceHighest">CLI Reference</a>
+          <a href="#api" class="rounded-full border border-slate-900/10 bg-white/80 px-4 py-2 text-slate-700 transition hover:bg-white dark:border-white/10 dark:bg-md3-surfaceHigh dark:text-slate-200 dark:hover:bg-md3-surfaceHighest">REST API (45 routes)</a>
+          <a href="#env" class="rounded-full border border-slate-900/10 bg-white/80 px-4 py-2 text-slate-700 transition hover:bg-white dark:border-white/10 dark:bg-md3-surfaceHigh dark:text-slate-200 dark:hover:bg-md3-surfaceHighest">Env Variables</a>
+          <a href="#roadmap" class="rounded-full border border-rose-500/20 bg-rose-500/10 px-4 py-2 text-rose-700 transition hover:bg-rose-500/15 dark:text-rose-300">Known Limitations</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Getting started -->
+    <section id="start" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Getting started</h2>
+        <span class="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-brand-300">5 min setup</span>
+      </div>
+      <p class="mt-2.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        Start your own server (see <a href="#deploy" class="font-medium text-emerald-700 underline decoration-emerald-500/40 underline-offset-4 hover:text-emerald-600 dark:text-brand-300">deployment</a>), then point the <span class="m3-code">tmin</span> CLI at it:
+      </p>
+      <div class="m3-pre-wrap mt-4 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-100 dark:border-white/10 dark:bg-md3-bg">
+        <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] text-slate-400">
+          <span class="font-mono">bash · cli</span>
+          <button type="button" data-copy-block class="rounded-full px-2.5 py-0.5 text-[11px] text-slate-300 transition hover:bg-white/10">Copy</button>
+        </div>
+        <pre class="overflow-x-auto p-4 font-mono text-[13px] leading-relaxed">tmin config set server {{baseUrl}}
+tmin http 3000 --anonymous   <span class="text-slate-500"># instant link /a-xxxxxx (default {{anonTtlMinutes}} min)</span>
 tmin login                   <span class="text-slate-500"># browser device flow — approve with a code</span>
 tmin http 3000               <span class="text-slate-500"># permanent {{baseUrl}}/&lt;you&gt;</span></pre>
+      </div>
+      <div class="mt-4 grid gap-3 sm:grid-cols-3">
+        <div class="rounded-2xl bg-slate-50 p-3.5 text-xs dark:bg-md3-surfaceLow">
+          <div class="font-semibold text-slate-900 dark:text-white">1. Outbound only</div>
+          <p class="mt-1 text-slate-600 dark:text-slate-400">CLI opens a WebSocket to <span class="m3-code">/tunnel</span>. No inbound firewall ports needed on your dev machine.</p>
+        </div>
+        <div class="rounded-2xl bg-slate-50 p-3.5 text-xs dark:bg-md3-surfaceLow">
+          <div class="font-semibold text-slate-900 dark:text-white">2. Single runtime dep</div>
+          <p class="mt-1 text-slate-600 dark:text-slate-400">Only <span class="m3-code">ws</span> + Node builtins. Embedded JSON store with atomic writes — no Postgres/Redis needed.</p>
+        </div>
+        <div class="rounded-2xl bg-slate-50 p-3.5 text-xs dark:bg-md3-surfaceLow">
+          <div class="font-semibold text-slate-900 dark:text-white">3. Server-authoritative</div>
+          <p class="mt-1 text-slate-600 dark:text-slate-400">Quotas, anonymous expiry, slot ownership, and rate limits are enforced strictly server-side.</p>
+        </div>
+      </div>
     </section>
 
-    <section id="arch" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Architecture</h2>
-      <p class="mt-2 text-sm leading-relaxed">One Node process serves the REST API, the WebSocket control plane (<span class="code">/tunnel</span>), the public gateway and the web UI. The CLI dials <b class="text-slate-200">out</b>; public traffic rides that socket — the server never dials into your network. Live reachability lives in memory; route <b class="text-slate-200">ownership</b> lives in the JSON store (migrated, atomically written).</p>
+    <!-- Architecture -->
+    <section id="arch" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Architecture</h2>
+      <p class="mt-2.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        One Node.js process serves the REST API (<span class="m3-code">/api/v1/*</span>), WebSocket control plane (<span class="m3-code">/tunnel</span>), public HTTP/WS gateway, OpenAPI spec (<span class="m3-code">/openapi.json</span> and <span class="m3-code">/api/v1/openapi.json</span>), and static web console (<span class="m3-code">web/</span>).
+      </p>
+      <div class="m3-pre-wrap mt-4 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-200 dark:border-white/10 dark:bg-md3-bg">
+        <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] text-slate-400">
+          <span class="font-mono">topology · single-server</span>
+        </div>
+        <pre class="overflow-x-auto p-4 font-mono text-[12px] leading-relaxed">Internet (HTTPS/WSS) ──▶ Reverse Proxy (Caddy TLS) ──▶ tmin server (0.0.0.0:8080)
+                                                         ├─ /api/v1/*  REST API + OpenAPI
+                                                         ├─ / /login /register /dashboard /admin /device /docs
+                                                         ├─ /<span class="text-brand-300">&lt;user&gt;[/2|/3]</span> &amp; /<span class="text-cyan-300">a-xxxxxx</span>  Public Gateway
+                                                         └─ /tunnel (WS control plane)
+                                                                ▲ outbound WS (48 KB base64 chunks)
+                                                         tmin CLI ──▶ Local App (targetHost:port)</pre>
+      </div>
+      <div class="mt-4 grid gap-3 sm:grid-cols-2 text-xs text-slate-600 dark:text-slate-400">
+        <div class="rounded-2xl border border-slate-900/10 p-3.5 dark:border-white/[0.06]">
+          <div class="font-semibold text-slate-900 dark:text-slate-200">Durable state (<span class="m3-code">db/store.ts</span>, schema v4)</div>
+          <p class="mt-1 leading-relaxed">Accounts, route ownership, API tokens (SHA-256), browser sessions, device auth codes, daily usage rows, audit logs, and request logs live in <span class="m3-code">DATA_DIR/DATA_FILE</span> (atomic <span class="m3-code">tmp + rename</span>, serialized via <span class="m3-code">store.tx</span>).</p>
+        </div>
+        <div class="rounded-2xl border border-slate-900/10 p-3.5 dark:border-white/[0.06]">
+          <div class="font-semibold text-slate-900 dark:text-slate-200">Ephemeral state (in-memory)</div>
+          <p class="mt-1 leading-relaxed">Live tunnel sockets (<span class="m3-code">registry.ts</span>), hot byte counters (flushed every 5s), anonymous resume secrets, and rate-limiter windows live in memory. On boot, <span class="m3-code">recoverAfterRestart()</span> marks stale DB rows closed/expired.</p>
+        </div>
+      </div>
     </section>
 
-    <section id="install" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Installation</h2>
-      <pre class="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 font-mono text-[13px] text-slate-300">git clone &lt;repo&gt; &amp;&amp; cd tmin
-npm install            <span class="text-slate-500"># only dependency: ws</span>
-npm run build &amp;&amp; npm start</pre>
-      <p class="mt-3 text-sm">Requires Node 20+. No database server needed for single-server mode.</p>
-    </section>
+    <!-- Installation & CLI Installation -->
+    <div class="grid gap-5 md:grid-cols-2">
+      <section id="install" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 dark:border-white/[0.08] dark:bg-md3-surface">
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Server installation</h2>
+        <p class="mt-1.5 text-xs text-slate-500 dark:text-slate-400">Requires Node.js &ge; 20. Install from this repository (the <span class="m3-code">tmin</span> package on npm is unrelated).</p>
+        <div class="m3-pre-wrap mt-3 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-100 dark:border-white/10 dark:bg-md3-bg">
+          <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-[11px] text-slate-400">
+            <span class="font-mono">bash</span>
+            <button type="button" data-copy-block class="rounded-full px-2 py-0.5 hover:bg-white/10">Copy</button>
+          </div>
+          <pre class="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed">git clone https://github.com/Codeleafly/tmin.git
+cd tmin
+npm install          <span class="text-slate-500"># only runtime dep: ws</span>
+npm run build
+npm start            <span class="text-slate-500"># listens on 0.0.0.0:8080</span></pre>
+        </div>
+      </section>
 
-    <section id="cli" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">CLI installation</h2>
-      <pre class="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 font-mono text-[13px] text-slate-300">npm install
+      <section id="cli" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 dark:border-white/[0.08] dark:bg-md3-surface">
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">CLI installation</h2>
+        <p class="mt-1.5 text-xs text-slate-500 dark:text-slate-400">Install globally (includes Termux <span class="m3-code">sh</span> shim via <span class="m3-code">scripts/termux-link.js</span>) or run from source.</p>
+        <div class="m3-pre-wrap mt-3 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-100 dark:border-white/10 dark:bg-md3-bg">
+          <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-[11px] text-slate-400">
+            <span class="font-mono">bash</span>
+            <button type="button" data-copy-block class="rounded-full px-2 py-0.5 hover:bg-white/10">Copy</button>
+          </div>
+          <pre class="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed">npm install
 npm i -g .
 tmin --help
 
-<span class="text-slate-500"># no global install? run from the repo:</span>
+<span class="text-slate-500"># or without global install:</span>
 npm run cli -- --help</pre>
-    </section>
+        </div>
+      </section>
+    </div>
 
-    <section id="accounts" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Registration and login</h2>
-      <p class="mt-2 text-sm leading-relaxed">Register on the web UI at <a href="/register" class="text-brand-300 hover:text-brand-400">/register</a> or via <span class="code">POST /api/v1/auth/register</span>. Usernames are lowercase-unique, 3–32 chars, <span class="code">a-z 0-9 - _</span>, with system names reserved (<span class="code">api admin dashboard docs login …</span>). Browser login sets an HttpOnly <span class="code">tmin_sid</span> cookie; the CLI uses revocable bearer tokens.</p>
-    </section>
-
-    <section id="device" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">CLI login — OAuth-style device flow</h2>
-      <p class="mt-2 text-sm leading-relaxed"><span class="code">tmin login</span> uses a device-authorization flow (RFC 8628-style):</p>
-      <ol class="mt-3 list-decimal space-y-1.5 pl-5 text-sm">
-        <li>The CLI requests a device code and prints a short <b class="text-slate-200">user code</b> plus the URL <a href="/device" class="text-brand-300 hover:text-brand-400">/device</a>.</li>
-        <li>You open the URL in any browser (phone or computer) and enter the code — log in first if needed.</li>
-        <li>You see which device asked and <b class="text-slate-200">Approve</b> or <b class="text-slate-200">Deny</b>.</li>
-        <li>The CLI polls the server, receives a revocable <span class="code">tmin_…</span> bearer token and stores it with <span class="code">0600</span> permissions.</li>
-      </ol>
-      <p class="mt-3 text-sm leading-relaxed">Prefer a token you generated yourself? Two more methods:</p>
-      <pre class="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 font-mono text-[13px] text-slate-300">tmin login --token &lt;secret&gt;   <span class="text-slate-500"># paste an API token (from the dashboard)</span>
-tmin login --password         <span class="text-slate-500"># classic username/password prompt</span></pre>
-      <p class="mt-3 text-sm leading-relaxed">Codes expire after 10 minutes, are one-time-use, and every approve/deny is audit-logged. Approving creates a normal API token that you can revoke anytime in the dashboard.</p>
-    </section>
-
-    <section id="tokens" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">API tokens</h2>
-      <p class="mt-2 text-sm leading-relaxed">Generate tokens in the <a href="/dashboard#api-tokens" class="text-brand-300 hover:text-brand-400">dashboard</a> (name + optional expiry; the secret is shown once) or from the CLI:</p>
-      <pre class="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 font-mono text-[13px] text-slate-300">tmin token create --name laptop   <span class="text-slate-500"># secret printed ONCE</span>
-tmin token list
-tmin token revoke &lt;id&gt;</pre>
-      <p class="mt-3 text-sm leading-relaxed">Tokens are SHA-256 hashed at rest with last-used stamps and instant revocation. Never put tokens in URLs or shell history.</p>
-    </section>
-
-    <section id="anon" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Anonymous tunnels</h2>
-      <p class="mt-2 text-sm leading-relaxed"><span class="code">tmin http 3000 --anonymous</span> returns <span class="code">/a-xxxxxx</span>. The <b class="text-slate-200">server</b> sets expiry = start + <span class="code">ANONYMOUS_TUNNEL_TTL_SECONDS</span> (default 1800s); reconnecting with the resume token rejoins the <b class="text-slate-200">same</b> session without extending it. Offline anonymous paths show the offline page (502); expired ones return 410. Per-IP concurrency and body-size caps apply.</p>
-    </section>
-
-    <section id="named" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Named URLs</h2>
-      <p class="mt-2 text-sm leading-relaxed">Your account owns <span class="code">{{baseUrl}}/&lt;username&gt;</span> permanently. The route stays yours while offline (visitors see a friendly offline page); it never forwards to anyone else. Rename policy: only admins can rename, only with no live tunnels, fully audit-logged.</p>
-    </section>
-
-    <section id="slots" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Multiple tunnels and route slots</h2>
-      <pre class="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 font-mono text-[13px] text-slate-300">tmin http 3000          <span class="text-slate-500"># → /you</span>
-tmin http 8080 --slot 2   <span class="text-slate-500"># → /you/2</span>
-tmin http 5000 --slot 3   <span class="text-slate-500"># → /you/3</span></pre>
-      <p class="mt-3 text-sm leading-relaxed">Allocation is transactional — concurrent connects can never double-book a slot. Max 3 live tunnels on the free plan (server-enforced, <span class="code">TUNNEL_LIMIT_REACHED</span>).</p>
-    </section>
-
-    <section id="forwarding" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">HTTP and WebSocket forwarding</h2>
-      <p class="mt-2 text-sm leading-relaxed">GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS, query strings, headers, cookies, redirects and streaming bodies are proxied. Bodies stream in 48&nbsp;KB chunks with backpressure — nothing unbounded is buffered. WebSocket upgrades are bridged bidirectionally with frame-size and lifetime caps. Timeouts (30s default), cancellation and quota-exhausted-mid-stream all return explicit errors.</p>
-    </section>
-
-    <section id="auth" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Authentication</h2>
-      <p class="mt-2 text-sm leading-relaxed">Browsers: HttpOnly + SameSite=Lax cookies, 7-day expiry, per-session revocation. CLI/API: <span class="code">tmin_…</span> bearer tokens, SHA-256 hashed at rest, optional expiry, last-used stamps, instant revocation. Passwords: scrypt (memory-hard, Node builtin). Reset tokens are single-use, 1-hour, and revoke all sessions. Auth endpoints are rate-limited with generic login failures.</p>
-    </section>
-
-    <section id="api" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">REST API reference</h2>
-      <p class="mt-2 text-sm leading-relaxed">Versioned under <span class="code">/api/v1</span>. Machine-readable spec at <a href="/openapi.json" class="text-brand-300 hover:text-brand-400">/openapi.json</a> (generated from the route table; CI checks sync). Errors are <span class="code">{error:{code,message},requestId}</span> with stable codes. Example:</p>
-      <pre class="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 font-mono text-[13px] text-slate-300">curl -H "Authorization: Bearer &lt;token&gt;" {{baseUrl}}/api/v1/me</pre>
-    </section>
-
-    <section id="quotas" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Upload and download quotas</h2>
-      <p class="mt-2 text-sm leading-relaxed">Convention: <b class="text-slate-200">upload</b> = public→local request bytes; <b class="text-slate-200">download</b> = local→public response bytes. Defaults: 1&nbsp;GB/day each (<span class="code">FREE_*_LIMIT_BYTES</span>). Usage aggregates flush every 5s and survive restarts. Dashboards warn at 80%. Admins are uncapped. Exhaustion stops traffic with <span class="code">QUOTA_EXCEEDED_*</span>, never silently.</p>
-    </section>
-
-    <section id="access" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Access protection</h2>
-      <p class="mt-2 text-sm leading-relaxed">Planned per-route policies (basic-auth / bearer / IP allowlist / share tokens) are <b class="text-rose-300">not yet enforced</b> — all routes are currently public. Do not rely on URL secrecy for sensitive apps.</p>
-    </section>
-
-    <section id="domains" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Custom domains</h2>
-      <p class="mt-2 text-sm leading-relaxed"><b class="text-rose-300">Planned, not implemented.</b> Path routing (<span class="code">/username</span>) is the supported mode. Custom domains need DNS verification + per-domain TLS.</p>
-    </section>
-
-    <section id="env" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Environment variables</h2>
-      <p class="mt-2 text-sm leading-relaxed">See <span class="code">.env.example</span> — every knob is documented there (domain, secrets, TTLs, quotas, protocol limits, rate limits, retention, maintenance).</p>
-    </section>
-
-    <section id="deploy" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Self-hosted deployment</h2>
-      <pre class="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 font-mono text-[13px] text-slate-300">git clone &lt;repo&gt; &amp;&amp; cd tmin
-npm ci --omit=dev &amp;&amp; npm run build
-SESSION_SECRET=… ADMIN_PASSWORD=… DATA_DIR=/var/lib/tmin npm start</pre>
-      <p class="mt-3 text-sm leading-relaxed">Single-server mode: one Node process, no database server. Run it under systemd (or any supervisor) — <span class="code">Restart=always</span>, <span class="code">EnvironmentFile=/etc/tmin.env</span>. Back up <span class="code">data/tmin.json</span> (all durable state).</p>
-    </section>
-
-    <section id="tls" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">TLS and DNS</h2>
-      <p class="mt-2 text-sm leading-relaxed">Point <span class="code">A tunnel.example.com → server IP</span>. Run Caddy in front (example config: <span class="code">deployment/Caddyfile</span>) — it obtains and renews Let's Encrypt certificates automatically and proxies HTTP+WebSocket to the app. Only trust <span class="code">X-Forwarded-For</span> when <span class="code">TRUST_PROXY=true</span> behind that proxy.</p>
-    </section>
-
-    <section id="admin" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Administration</h2>
-      <p class="mt-2 text-sm leading-relaxed">Admins manage users, renames, quotas, tunnels, anonymous sessions, audit logs, maintenance mode and server health from <a href="/admin" class="text-brand-300 hover:text-brand-400">/admin</a>. Every privileged action is audit-logged with actor, target and result.</p>
-      <h3 class="mt-4 text-sm font-semibold text-slate-200">How to log in as admin (web)</h3>
-      <ol class="mt-2 list-decimal space-y-1.5 pl-5 text-sm">
-        <li>Set <span class="code">ADMIN_USERNAME</span> and <span class="code">ADMIN_PASSWORD</span> (plus optional <span class="code">ADMIN_EMAIL</span>) in the server environment <b class="text-slate-200">before the first start</b>.</li>
-        <li>Start the server — the admin account is created once, from the environment.</li>
-        <li>Open <a href="/login" class="text-brand-300 hover:text-brand-400">/login</a> and sign in with those credentials. You are redirected to the dashboard; <a href="/admin" class="text-brand-300 hover:text-brand-400">/admin</a> unlocks automatically.</li>
-      </ol>
-      <p class="mt-3 text-sm leading-relaxed">Restarts <b class="text-slate-200">never</b> overwrite an existing admin password. Changing <span class="code">ADMIN_PASSWORD</span> later has no effect on a running database — use "Reset PW" on the admin page or delete the DB row intentionally.</p>
-    </section>
-
-    <section id="ui" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Web dashboard</h2>
-      <p class="mt-2 text-sm leading-relaxed">Static, mobile-responsive pages (system fonts + Tailwind via CDN, no build step) served by the same process:</p>
-      <ul class="mt-3 list-disc space-y-1.5 pl-5 text-sm">
-        <li><a href="/dashboard" class="text-brand-300 hover:text-brand-400">/dashboard</a> — tunnels, routes, usage, <b class="text-slate-200">API token generation</b>, sessions, password change.</li>
-        <li><a href="/admin" class="text-brand-300 hover:text-brand-400">/admin</a> — users, live tunnels, anonymous sessions, quotas, audit log, maintenance.</li>
-        <li><a href="/device" class="text-brand-300 hover:text-brand-400">/device</a> — approve <span class="code">tmin login</span> requests (device flow).</li>
+    <!-- Accounts -->
+    <section id="accounts" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Accounts, private approval &amp; username rules</h2>
+      <p class="mt-2.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        Register via <a href="/register" class="font-medium text-emerald-700 underline decoration-emerald-500/40 underline-offset-4 dark:text-brand-300">/register</a> or <span class="m3-code">POST /api/v1/auth/register</span>. In private mode (<span class="m3-code">REQUIRE_APPROVAL=true</span>, default), newly created accounts enter <span class="m3-code">pending</span> status and see the <a href="/pending" class="font-medium text-emerald-700 dark:text-brand-300">/pending</a> waiting screen until an administrator approves them in <a href="/admin" class="font-medium text-emerald-700 dark:text-brand-300">/admin</a>. While pending, dashboard access, API tokens, and named tunnels return <span class="m3-code">403 ACCOUNT_PENDING</span>.
+      </p>
+      <ul class="mt-3 space-y-1.5 text-sm text-slate-600 dark:text-slate-300 list-disc pl-5">
+        <li><b class="text-slate-900 dark:text-white">Format:</b> 3–32 characters, normalized to lowercase, allowed characters <span class="m3-code">a-z</span>, <span class="m3-code">0-9</span>, <span class="m3-code">-</span>, <span class="m3-code">_</span>; must start and end with a letter or digit (<span class="m3-code">a-z0-9</span>).</li>
+        <li><b class="text-slate-900 dark:text-white">Anonymous namespace reserved:</b> usernames starting with <span class="m3-code">a-</span> are rejected (<span class="m3-code">USERNAME_RESERVED</span>) so anonymous links can never collide with accounts.</li>
+        <li><b class="text-slate-900 dark:text-white">Reserved system names:</b> <span class="m3-code">api</span>, <span class="m3-code">admin</span>, <span class="m3-code">dashboard</span>, <span class="m3-code">docs</span>, <span class="m3-code">login</span>, <span class="m3-code">logout</span>, <span class="m3-code">register</span>, <span class="m3-code">device</span>, <span class="m3-code">assets</span>, <span class="m3-code">health</span>, <span class="m3-code">ready</span>, <span class="m3-code">metrics</span>, <span class="m3-code">tunnel</span>, <span class="m3-code">tunnels</span>, <span class="m3-code">auth</span>, <span class="m3-code">ws</span>, <span class="m3-code">status</span>, <span class="m3-code">anon</span>, <span class="m3-code">anonymous</span>, etc. (42 reserved words total).</li>
       </ul>
     </section>
 
-    <section id="security" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Security</h2>
-      <p class="mt-2 text-sm leading-relaxed">Threat model, boundaries and controls: see SECURITY.md. Highlights: server-authoritative everything, segment-aware routing (no prefix capture), bounded buffers, fail-closed quota/auth, secret redaction, no stack traces in prod. Device codes are hashed at rest, single-use and expire in 10 minutes.</p>
+    <!-- CLI Login Device Flow -->
+    <section id="device" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-xl font-semibold text-slate-900 dark:text-white">CLI login — OAuth-style device flow</h2>
+        <span class="rounded-full bg-cyan-500/15 px-3 py-0.5 text-[11px] font-medium text-cyan-700 dark:text-cyan-300">Default since device-flow update</span>
+      </div>
+      <p class="mt-2.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        Running <span class="m3-code">tmin login</span> uses an RFC 8628-inspired browser approval flow so your password never touches the CLI:
+      </p>
+      <ol class="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-slate-600 dark:text-slate-300">
+        <li>CLI calls <span class="m3-code">POST /api/v1/auth/device/authorize</span>, prints an 8-char code (<span class="m3-code">XXXX-XXXX</span>, Crockford alphabet excluding <span class="m3-code">I L O U 0 1</span>) and attempts to open <a href="/device" class="font-medium text-emerald-700 dark:text-brand-300">/device</a> (pass <span class="m3-code">--no-browser</span> to skip auto-opening).</li>
+        <li>You sign in on the browser and <b class="text-slate-900 dark:text-white">Approve</b> or <b class="text-slate-900 dark:text-white">Deny</b> the request.</li>
+        <li>CLI polls <span class="m3-code">POST /api/v1/auth/device/token</span> every 5s (faster polling returns <span class="m3-code">SLOW_DOWN</span>). Once approved, it receives a revocable <span class="m3-code">tmin_…</span> token and stores it in <span class="m3-code">~/.tmin/config.json</span> with <span class="m3-code">0600</span> permissions.</li>
+      </ol>
+      <p class="mt-3 text-xs text-slate-500 dark:text-slate-400">
+        Codes expire after <b>600s (10 minutes)</b>, are single-use, stored as SHA-256 hashes (for <span class="m3-code">device_code</span>), and every authorize/approve/deny/token event is audit-logged.
+      </p>
+      <div class="m3-pre-wrap mt-4 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-100 dark:border-white/10 dark:bg-md3-bg">
+        <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] text-slate-400">
+          <span class="font-mono">login alternatives</span>
+          <button type="button" data-copy-block class="rounded-full px-2.5 py-0.5 hover:bg-white/10">Copy</button>
+        </div>
+        <pre class="overflow-x-auto p-4 font-mono text-[13px] leading-relaxed">tmin login [--server URL] [--no-browser] [--json]
+tmin login --token &lt;secret&gt;   <span class="text-slate-500"># or --api-key &lt;secret&gt; (prompts hidden if value omitted)</span>
+tmin login --password         <span class="text-slate-500"># username/email + hidden password prompt; mints a token</span></pre>
+      </div>
     </section>
 
-    <section id="trouble" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Troubleshooting</h2>
-      <pre class="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 font-mono text-[13px] text-slate-300">tmin doctor     <span class="text-slate-500"># DNS, TLS, auth, version checks</span>
-tmin status     <span class="text-slate-500"># connection, URL, usage</span>
-tmin usage --json</pre>
-      <p class="mt-3 text-sm leading-relaxed">Common: <span class="code">TUNNEL_LIMIT_REACHED</span> → stop a tunnel; <span class="code">QUOTA_EXCEEDED_*</span> → daily bandwidth cap reached; <span class="code">ANON_EXPIRED</span> → anonymous links expire by design; <span class="code">AUTHORIZATION_PENDING</span> → approve the CLI code in the browser; <span class="code">DEVICE_CODE_EXPIRED</span> → run <span class="code">tmin login</span> again. If a named path shows the offline page, (re)start your CLI.</p>
+    <!-- API Tokens -->
+    <section id="tokens" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">API tokens</h2>
+      <p class="mt-2.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        Create tokens in <a href="/dashboard#api-tokens" class="font-medium text-emerald-700 dark:text-brand-300">Dashboard &rarr; API tokens</a> or via CLI. Tokens carry <span class="m3-code">["tunnel", "api"]</span> scopes, support optional expiry (<span class="m3-code">1..365</span> days), track <span class="m3-code">lastUsedAt</span>, are SHA-256 hashed at rest, and their <span class="m3-code">tmin_…</span> secret is shown <b>once</b>.
+      </p>
+      <div class="m3-pre-wrap mt-4 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-100 dark:border-white/10 dark:bg-md3-bg">
+        <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] text-slate-400">
+          <span class="font-mono">token cli</span>
+          <button type="button" data-copy-block class="rounded-full px-2.5 py-0.5 hover:bg-white/10">Copy</button>
+        </div>
+        <pre class="overflow-x-auto p-4 font-mono text-[13px] leading-relaxed">tmin token create --name laptop --days 30   <span class="text-slate-500"># secret printed ONCE</span>
+tmin token list [--json]
+tmin token revoke &lt;token-id&gt;</pre>
+      </div>
     </section>
 
-    <section id="monitor" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">Operational monitoring</h2>
-      <p class="mt-2 text-sm leading-relaxed"><span class="code">GET /health</span> (public), <span class="code">GET /ready</span> (db check), <span class="code">GET /api/v1/admin/metrics</span> (live tunnels, latency, error rate, bytes). Structured JSON logs with request correlation IDs.</p>
-    </section>
+    <!-- Anonymous + Named + Slots -->
+    <div class="grid gap-5 md:grid-cols-2">
+      <section id="anon" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 dark:border-white/[0.08] dark:bg-md3-surface">
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Anonymous tunnels</h2>
+        <p class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+          <span class="m3-code">tmin http 3000 --anonymous</span> (alias <span class="m3-code">--anon</span>) allocates <span class="m3-code">/a-xxxxxx</span> on slot 1. The server sets <span class="m3-code">expiresAt = start + ANONYMOUS_TUNNEL_TTL_SECONDS</span> (default {{anonTtlMinutes}} min / {{anonTtlSeconds}}s, configurable 1..7200s).
+        </p>
+        <ul class="mt-3 space-y-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400 list-disc pl-4">
+          <li>Reconnects send the process-local <span class="m3-code">resumeToken</span> stored in <span class="m3-code">~/.tmin/config.json</span> and rejoin the <b>same</b> session without extending expiry. Server restarts invalidate pending resume secrets cleanly.</li>
+          <li>Offline active sessions return 502 (<span class="m3-code">web/offline.html</span>); expired ones return <span class="m3-code">410 ANON_EXPIRED</span>.</li>
+          <li>Per-IP active cap (<span class="m3-code">ANONYMOUS_MAX_PER_IP=2</span>) triggers an abuse cooldown (<span class="m3-code">ANONYMOUS_ABUSE_BLOCK_SECONDS=900</span>) when exceeded.</li>
+          <li>Body cap is <span class="m3-code">min(MAX_BODY_BYTES, ANONYMOUS_MAX_BODY_BYTES)</span> (512 KB default).</li>
+        </ul>
+      </section>
 
-    <section id="faq" class="card mb-4 p-6">
-      <h2 class="text-lg font-semibold text-white">FAQ</h2>
-      <p class="mt-2 text-sm leading-relaxed">
-        <b class="text-slate-200">Does my URL change on reconnect?</b> No — registered URLs are permanent.<br>
-        <b class="text-slate-200">Can someone steal my offline route?</b> No — ownership is per-account in the database.<br>
-        <b class="text-slate-200">Is there a login page?</b> Yes — <a href="/login" class="text-brand-300 hover:text-brand-400">/login</a>. Registration creates accounts; the admin uses the env-bootstrapped credentials above.<br>
-        <b class="text-slate-200">Why scrypt instead of argon2?</b> Zero native deps keeps installs tiny and reproducible; still memory-hard.<br>
-        <b class="text-slate-200">Horizontal scaling?</b> Not with the embedded store — single-server mode is supported; multi-instance needs Postgres (planned).
+      <section id="named" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 dark:border-white/[0.08] dark:bg-md3-surface">
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Named URLs</h2>
+        <p class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+          Authenticated accounts permanently own <span class="m3-code">{{baseUrl}}/&lt;username&gt;</span> (plus slots <span class="m3-code">/2</span> and <span class="m3-code">/3</span>). Routes stay owned while offline and show <span class="m3-code">web/offline.html</span> (502) — never another account's app.
+        </p>
+        <ul class="mt-3 space-y-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400 list-disc pl-4">
+          <li>Segment-aware matching: <span class="m3-code">/myapp2</span> never matches <span class="m3-code">/myapp</span>; <span class="m3-code">/myapp/22</span> forwards <span class="m3-code">/22</span> to slot 1.</li>
+          <li>Release an offline slot via <span class="m3-code">tmin route release &lt;1|2|3&gt;</span> or <span class="m3-code">DELETE /api/v1/routes/:id</span> (refused with <span class="m3-code">409 ROUTE_CONFLICT</span> while live).</li>
+          <li>Renames are admin-only (<span class="m3-code">PATCH /api/v1/admin/users/:id/username</span>), blocked while live tunnels exist, and fully audit-logged.</li>
+        </ul>
+      </section>
+    </div>
+
+    <!-- Slots -->
+    <section id="slots" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Multiple tunnels &amp; route slots</h2>
+      <div class="m3-pre-wrap mt-3 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-100 dark:border-white/10 dark:bg-md3-bg">
+        <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] text-slate-400">
+          <span class="font-mono">slots 1..3</span>
+          <button type="button" data-copy-block class="rounded-full px-2.5 py-0.5 hover:bg-white/10">Copy</button>
+        </div>
+        <pre class="overflow-x-auto p-4 font-mono text-[13px] leading-relaxed">tmin http 3000                         <span class="text-slate-500"># → /you (slot 1)</span>
+tmin http 8080 --slot 2                <span class="text-slate-500"># → /you/2</span>
+tmin http 5000 --slot 3 --target-host 127.0.0.1   <span class="text-slate-500"># → /you/3</span></pre>
+      </div>
+      <p class="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        Route allocation is serialized transactionally (<span class="m3-code">store.tx</span>) so concurrent connects never double-book a slot. Free accounts allow up to <span class="m3-code">FREE_MAX_CONCURRENT_TUNNELS</span> (default 3, configurable 1..10; admins unlimited) concurrent tunnels before returning <span class="m3-code">TUNNEL_LIMIT_REACHED</span> (429). Note that slots are fixed to <span class="m3-code">1 | 2 | 3</span>.
       </p>
     </section>
 
-    <div class="pb-10 text-center text-xs text-slate-600">tmin v{{version}} · <a href="/openapi.json" class="hover:text-slate-400">OpenAPI</a> · <a href="/" class="hover:text-slate-400">Home</a></div>
+    <!-- Forwarding & Sub-path semantics -->
+    <section id="forwarding" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">HTTP &amp; WebSocket forwarding</h2>
+      <div class="mt-3 space-y-2.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        <p>
+          Supported HTTP methods: <span class="m3-code">GET</span>, <span class="m3-code">POST</span>, <span class="m3-code">PUT</span>, <span class="m3-code">PATCH</span>, <span class="m3-code">DELETE</span>, <span class="m3-code">HEAD</span>, <span class="m3-code">OPTIONS</span> (other methods return <span class="m3-code">400 BAD_REQUEST</span>). Query strings, cookies, status codes, and headers (capped at 8192 chars, hop-by-hop headers stripped) are proxied.
+        </p>
+        <p>
+          <b class="text-slate-900 dark:text-white">Sub-path stripping:</b> A request to <span class="m3-code">/alice/api/users?page=2</span> arrives at your local app as <span class="m3-code">/api/users?page=2</span> (slot <span class="m3-code">/alice/2/api/users</span> also strips <span class="m3-code">/alice/2</span>). Absolute redirects returned by your local app are passed through unchanged, so prefer relative redirects or configure a base path in local apps.
+        </p>
+        <p>
+          <b class="text-slate-900 dark:text-white">Headers &amp; bounds:</b> The gateway injects <span class="m3-code">x-request-id</span>, <span class="m3-code">x-forwarded-for</span>, and <span class="m3-code">x-forwarded-proto</span> (honoring inbound headers only when <span class="m3-code">TRUST_PROXY=true</span>). Bodies stream in <b>48 KB</b> base64 chunks; default request limit is <span class="m3-code">MAX_BODY_BYTES=10485760</span> (10 MiB, also enforced on the CLI reassembly side).
+        </p>
+        <p>
+          <b class="text-slate-900 dark:text-white">WebSocket bridging:</b> Public WS upgrades bridge bidirectionally to <span class="m3-code">ws://&lt;targetHost&gt;:&lt;port&gt;&lt;path&gt;</span> with <span class="m3-code">WS_MAX_FRAME_BYTES=1048576</span> (1 MiB), <span class="m3-code">WS_MAX_LIFETIME_SECONDS=3600</span> (1h), and early-frame buffering up to 256 frames / 1 MiB while the local socket connects.
+        </p>
+      </div>
+    </section>
+
+    <!-- Authentication & Password Reset -->
+    <section id="auth" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Authentication &amp; password lifecycle</h2>
+      <div class="mt-3 grid gap-3 sm:grid-cols-2 text-sm text-slate-600 dark:text-slate-300">
+        <div class="rounded-2xl bg-slate-50 p-4 dark:bg-md3-surfaceLow">
+          <div class="font-semibold text-slate-900 dark:text-white">Browser sessions</div>
+          <p class="mt-1 text-xs leading-relaxed">HttpOnly + <span class="m3-code">SameSite=Lax</span> cookie (<span class="m3-code">tmin_sid</span>), <span class="m3-code">Secure</span> automatically when <span class="m3-code">PUBLIC_BASE_URL</span> uses <span class="m3-code">https://</span>, 7-day expiry, individually revocable via Dashboard or <span class="m3-code">DELETE /api/v1/sessions/:id</span>.</p>
+        </div>
+        <div class="rounded-2xl bg-slate-50 p-4 dark:bg-md3-surfaceLow">
+          <div class="font-semibold text-slate-900 dark:text-white">Password hashing &amp; changes</div>
+          <p class="mt-1 text-xs leading-relaxed">Minimum 8 chars, hashed with Node builtin <span class="m3-code">scrypt</span> (<span class="m3-code">N=16384, r=8, p=1</span>). Changing password revokes all <b>other browser sessions</b> (existing API tokens remain active until revoked).</p>
+        </div>
+      </div>
+      <div class="mt-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
+        <b>Password reset behavior:</b> <span class="m3-code">POST /api/v1/auth/forgot-password</span> returns <span class="m3-code">{ ok: true, resetToken }</span> in non-production (<span class="m3-code">NODE_ENV !== "production"</span>) so self-hosters without email can complete resets; in production it returns <span class="m3-code">{ ok: true }</span> only (outbound email is not yet integrated — admins can reset user passwords from <span class="m3-code">/admin</span>). Completing <span class="m3-code">reset-password</span> consumes the 1-hour single-use token and revokes <b>all</b> browser sessions and API tokens.
+      </div>
+    </section>
+
+    <!-- CLI Reference -->
+    <section id="cli-ref" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-xl font-semibold text-slate-900 dark:text-white">CLI reference (<span class="m3-code">tmin</span>)</h2>
+        <span class="rounded-full bg-slate-900/5 px-3 py-0.5 text-[11px] font-mono text-slate-600 dark:bg-white/[0.06] dark:text-slate-300">~/.tmin/config.json (0600)</span>
+      </div>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">
+        Most commands support <span class="m3-code">--json</span> for scripting. Runtime tunnel state is tracked in <span class="m3-code">~/.tmin/tunnels.json</span>.
+      </p>
+      <div class="mt-4 overflow-x-auto rounded-2xl border border-slate-900/10 dark:border-white/[0.08]">
+        <table class="w-full text-left text-xs sm:text-[13px]">
+          <thead class="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-md3-surfaceLow dark:text-slate-400">
+            <tr><th class="px-4 py-2.5">Command</th><th class="px-4 py-2.5">Flags / Args</th><th class="px-4 py-2.5">Description</th></tr>
+          </thead>
+          <tbody class="divide-y divide-slate-900/10 dark:divide-white/[0.06]">
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin http &lt;port&gt;</td><td class="px-4 py-2.5 font-mono text-slate-500">--slot 1|2|3, --anonymous (--anon), --target-host &lt;host&gt;, --json</td><td class="px-4 py-2.5">Expose local HTTP/WS app (default host <span class="m3-code">127.0.0.1</span>). Auto-reconnects with jittered backoff.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin login</td><td class="px-4 py-2.5 font-mono text-slate-500">--server (-s) URL, --no-browser, --token (--api-key) &lt;secret&gt;, --password, --json</td><td class="px-4 py-2.5">Authenticate via browser device flow (default), API token, or password prompt.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin logout</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Best-effort revokes current token on server and clears <span class="m3-code">~/.tmin/config.json</span>.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin status</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Shows server URL, saved user, and active local tunnels from <span class="m3-code">tunnels.json</span>.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin tunnels</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Lists server-side tunnels (online / offline / stale) for your account.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin stop &lt;id&gt;</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Terminates a tunnel by ID on the server and removes its local runtime entry.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin token create</td><td class="px-4 py-2.5 font-mono text-slate-500">--name (-n) &lt;N&gt;, --days (-d) &lt;1..365&gt;, --json</td><td class="px-4 py-2.5">Creates an API token; prints the <span class="m3-code">tmin_…</span> secret once.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin token list</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Lists active API tokens (prefixes and metadata only).</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin token revoke &lt;id&gt;</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Immediately revokes an API token by ID.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin account</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Shows username, role, base URL, and max tunnel limit.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin usage</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Shows daily upload/download usage vs limits and UTC reset timestamp.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin route list</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Lists assigned route slots and remaining free slots.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin route release &lt;slot&gt;</td><td class="px-4 py-2.5 font-mono text-slate-500">1 | 2 | 3, --json</td><td class="px-4 py-2.5">Releases a route slot (must have no live tunnel).</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin route policy &lt;slot&gt;</td><td class="px-4 py-2.5 font-mono text-slate-500">--mode, --user, --secret, --allowlist, --inspector</td><td class="px-4 py-2.5">Sets route access policy (<span class="m3-code">public|basic|bearer|ip_allowlist|share_token</span>) &amp; inspector toggle.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin route share &lt;slot&gt;</td><td class="px-4 py-2.5 font-mono text-slate-500">--name (-n), --days (-d), --json</td><td class="px-4 py-2.5">Creates a revocable <span class="m3-code">?tmin_share=</span> token for the route.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin config set server &lt;url&gt;</td><td class="px-4 py-2.5 font-mono text-slate-500">—</td><td class="px-4 py-2.5">Sets default server URL in <span class="m3-code">~/.tmin/config.json</span>.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin config show</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Shows current CLI config with secrets redacted.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin doctor</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Checks URL, DNS, TCP/TLS port, <span class="m3-code">/health</span>, protocol version, and token auth.</td></tr>
+            <tr><td class="px-4 py-2.5 font-mono text-emerald-700 dark:text-brand-300 whitespace-nowrap">tmin update / version</td><td class="px-4 py-2.5 font-mono text-slate-500">--json</td><td class="px-4 py-2.5">Prints rebuild instructions (auto-update is planned, not implemented) or version/protocol.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="mt-4 rounded-2xl bg-slate-50 p-4 text-xs dark:bg-md3-surfaceLow">
+        <div class="font-semibold text-slate-900 dark:text-white">CLI Environment Overrides</div>
+        <p class="mt-1 text-slate-600 dark:text-slate-400">
+          <span class="m3-code">TMIN_SERVER</span> overrides the configured server URL (default <span class="m3-code">http://localhost:8080</span>).
+          <span class="m3-code">TMIN_TOKEN</span> supplies a bearer token in memory (ideal for CI) and is <b>never written to disk</b> when <span class="m3-code">saveConfig()</span> runs.
+        </p>
+      </div>
+    </section>
+
+    <!-- REST API Reference -->
+    <section id="api" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-xl font-semibold text-slate-900 dark:text-white">REST API reference</h2>
+          <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
+            Versioned under <span class="m3-code">/api/v1</span>. Machine-readable OpenAPI 3.0 spec at <a href="/openapi.json" class="font-medium text-emerald-700 dark:text-brand-300">/openapi.json</a> and <a href="/api/v1/openapi.json" class="font-medium text-emerald-700 dark:text-brand-300">/api/v1/openapi.json</a>. Errors return <span class="m3-code">{ error: { code, message }, requestId }</span>.
+          </p>
+        </div>
+      </div>
+
+      <div class="m3-pre-wrap mt-4 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-100 dark:border-white/10 dark:bg-md3-bg">
+        <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] text-slate-400">
+          <span class="font-mono">curl</span>
+          <button type="button" data-copy-block class="rounded-full px-2.5 py-0.5 hover:bg-white/10">Copy</button>
+        </div>
+        <pre class="overflow-x-auto p-4 font-mono text-[13px]">curl -H "Authorization: Bearer &lt;token&gt;" {{baseUrl}}/api/v1/me</pre>
+      </div>
+
+      <!-- API Category Filter Pills -->
+      <div id="apiTabs" class="mt-5 flex flex-wrap gap-1.5 text-xs">
+        <button type="button" data-api-tag="all" class="api-tab rounded-full bg-emerald-600 px-3.5 py-1.5 font-medium text-white dark:bg-brand-400 dark:text-slate-950">All (56)</button>
+        <button type="button" data-api-tag="auth" class="api-tab rounded-full bg-slate-100 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-200 dark:bg-md3-surfaceHigh dark:text-slate-300">auth</button>
+        <button type="button" data-api-tag="me" class="api-tab rounded-full bg-slate-100 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-200 dark:bg-md3-surfaceHigh dark:text-slate-300">me &amp; sessions</button>
+        <button type="button" data-api-tag="tokens" class="api-tab rounded-full bg-slate-100 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-200 dark:bg-md3-surfaceHigh dark:text-slate-300">tokens</button>
+        <button type="button" data-api-tag="tunnels" class="api-tab rounded-full bg-slate-100 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-200 dark:bg-md3-surfaceHigh dark:text-slate-300">tunnels</button>
+        <button type="button" data-api-tag="routes" class="api-tab rounded-full bg-slate-100 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-200 dark:bg-md3-surfaceHigh dark:text-slate-300">routes</button>
+        <button type="button" data-api-tag="inspector" class="api-tab rounded-full bg-slate-100 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-200 dark:bg-md3-surfaceHigh dark:text-slate-300">inspector</button>
+        <button type="button" data-api-tag="webhooks" class="api-tab rounded-full bg-slate-100 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-200 dark:bg-md3-surfaceHigh dark:text-slate-300">webhooks</button>
+        <button type="button" data-api-tag="admin" class="api-tab rounded-full bg-slate-100 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-200 dark:bg-md3-surfaceHigh dark:text-slate-300">admin</button>
+      </div>
+
+      <div class="mt-3 overflow-x-auto rounded-2xl border border-slate-900/10 dark:border-white/[0.08]">
+        <table class="w-full text-left text-xs sm:text-[13px]">
+          <thead class="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-md3-surfaceLow dark:text-slate-400">
+            <tr><th class="px-3.5 py-2.5">Method</th><th class="px-3.5 py-2.5">Path</th><th class="px-3.5 py-2.5">Auth</th><th class="px-3.5 py-2.5">Summary</th></tr>
+          </thead>
+          <tbody id="apiRows" class="divide-y divide-slate-900/10 dark:divide-white/[0.06]">
+            <!-- Populated cleanly from static ROUTE_TABLE mirror in JS or rendered inline -->
+            <tr data-tag="auth"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/auth/register</td><td class="px-3.5 py-2 text-slate-500">public</td><td class="px-3.5 py-2">Register a new account (reserves username)</td></tr>
+            <tr data-tag="auth"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/auth/login</td><td class="px-3.5 py-2 text-slate-500">public</td><td class="px-3.5 py-2">Login (sets HttpOnly <span class="m3-code">tmin_sid</span> cookie)</td></tr>
+            <tr data-tag="auth"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/auth/logout</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Logout (revokes browser session &amp; clears cookie)</td></tr>
+            <tr data-tag="auth"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/auth/forgot-password</td><td class="px-3.5 py-2 text-slate-500">public</td><td class="px-3.5 py-2">Start password reset (returns token only when <span class="m3-code">NODE_ENV!=production</span>)</td></tr>
+            <tr data-tag="auth"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/auth/reset-password</td><td class="px-3.5 py-2 text-slate-500">public</td><td class="px-3.5 py-2">Complete password reset (revokes all sessions + tokens)</td></tr>
+            <tr data-tag="auth"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/auth/change-password</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Change password (revokes other browser sessions)</td></tr>
+            <tr data-tag="auth"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/auth/device/authorize</td><td class="px-3.5 py-2 text-slate-500">public</td><td class="px-3.5 py-2">Start device login; returns <span class="m3-code">device_code</span> + <span class="m3-code">user_code</span></td></tr>
+            <tr data-tag="auth"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/auth/device/token</td><td class="px-3.5 py-2 text-slate-500">public</td><td class="px-3.5 py-2">Poll device login; mints bearer token once approved</td></tr>
+            <tr data-tag="auth"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/auth/device/verify</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2"><span class="m3-code">check</span> / <span class="m3-code">approve</span> / <span class="m3-code">deny</span> a user code</td></tr>
+
+            <tr data-tag="me"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/me</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Current account profile + effective limits</td></tr>
+            <tr data-tag="me"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/me/usage</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Daily upload/download usage + warn percent</td></tr>
+            <tr data-tag="me"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/me/limits</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Configured limits + anonymous TTL</td></tr>
+            <tr data-tag="me"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/me/tunnels</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Your tunnels (live + up to 50 recent history rows)</td></tr>
+            <tr data-tag="me"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/me/routes</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Assigned route slots + available slots</td></tr>
+            <tr data-tag="me"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/sessions</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Active browser sessions</td></tr>
+            <tr data-tag="me"><td class="px-3.5 py-2"><span class="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">DELETE</span></td><td class="px-3.5 py-2 font-mono">/api/v1/sessions/{id}</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Revoke a browser session</td></tr>
+
+            <tr data-tag="tokens"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/tokens</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">List active API tokens (prefixes only, never secrets)</td></tr>
+            <tr data-tag="tokens"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/tokens</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Create token (optional <span class="m3-code">expiresInDays</span> 1..365; secret shown once)</td></tr>
+            <tr data-tag="tokens"><td class="px-3.5 py-2"><span class="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">DELETE</span></td><td class="px-3.5 py-2 font-mono">/api/v1/tokens/{id}</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Revoke an API token</td></tr>
+
+            <tr data-tag="tunnels"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/tunnels</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Reserve a route slot (1..3) ahead of CLI connect</td></tr>
+            <tr data-tag="tunnels"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/tunnels</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">List your tunnels</td></tr>
+            <tr data-tag="tunnels"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/tunnels/{id}</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Tunnel detail (owner or admin)</td></tr>
+            <tr data-tag="tunnels"><td class="px-3.5 py-2"><span class="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">DELETE</span></td><td class="px-3.5 py-2 font-mono">/api/v1/tunnels/{id}</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Terminate a live tunnel</td></tr>
+            <tr data-tag="tunnels"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/tunnels/{id}/metrics</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Tunnel metrics + up to 50 <span class="m3-code">recentRequests</span></td></tr>
+
+            <tr data-tag="routes"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/routes</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">List your routes</td></tr>
+            <tr data-tag="routes"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/routes</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Allocate a route slot (1..3)</td></tr>
+            <tr data-tag="routes"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/routes/{id}</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Route detail</td></tr>
+            <tr data-tag="routes"><td class="px-3.5 py-2"><span class="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300">PATCH</span></td><td class="px-3.5 py-2 font-mono">/api/v1/routes/{id}/policy</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Configure route policy, headers &amp; inspector</td></tr>
+            <tr data-tag="routes"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/routes/{id}/share-tokens</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Create revocable share token</td></tr>
+            <tr data-tag="routes"><td class="px-3.5 py-2"><span class="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">DELETE</span></td><td class="px-3.5 py-2 font-mono">/api/v1/routes/{id}/share-tokens/{tokenId}</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Revoke route share token</td></tr>
+            <tr data-tag="routes"><td class="px-3.5 py-2"><span class="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">DELETE</span></td><td class="px-3.5 py-2 font-mono">/api/v1/routes/{id}</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Release route slot (refused if live)</td></tr>
+
+            <tr data-tag="inspector"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/inspector/requests</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">List captured requests (opt-in per route)</td></tr>
+            <tr data-tag="inspector"><td class="px-3.5 py-2"><span class="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">DELETE</span></td><td class="px-3.5 py-2 font-mono">/api/v1/inspector/requests</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Clear captured requests</td></tr>
+            <tr data-tag="inspector"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/inspector/requests/{id}</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Captured request detail</td></tr>
+            <tr data-tag="inspector"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/inspector/requests/{id}/replay</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Replay captured request through live tunnel</td></tr>
+
+            <tr data-tag="webhooks"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/webhooks</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">List configured webhooks</td></tr>
+            <tr data-tag="webhooks"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/webhooks</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Create HMAC-SHA256 signed webhook</td></tr>
+            <tr data-tag="webhooks"><td class="px-3.5 py-2"><span class="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">DELETE</span></td><td class="px-3.5 py-2 font-mono">/api/v1/webhooks/{id}</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Delete a webhook</td></tr>
+            <tr data-tag="webhooks"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/webhooks/{id}/test</td><td class="px-3.5 py-2 text-slate-500">session / token</td><td class="px-3.5 py-2">Send a signed test event</td></tr>
+
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/users</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Paginated user directory (<span class="m3-code">?search&amp;status&amp;page&amp;limit</span>)</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/users/{id}</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">User detail + usage + routes + tunnels</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300">PATCH</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/users/{id}/status</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Set <span class="m3-code">active</span> or <span class="m3-code">suspended</span> (kills live tunnels)</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300">PATCH</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/users/{id}/limits</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Per-user overrides (<span class="m3-code">0</span>=default, <span class="m3-code">-1</span>=unlimited)</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300">PATCH</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/users/{id}/role</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Change role (blocks self/last-admin demotion)</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300">PATCH</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/users/{id}/username</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Rename user (routes follow; blocked if live tunnels)</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/users/{id}/revoke-sessions</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Revoke sessions + tokens (<span class="m3-code">tokens: false</span> keeps tokens)</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/users/{id}/reset-password</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Admin-initiated password reset (revokes sessions)</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/tunnels</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">All live tunnels across accounts</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">DELETE</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/tunnels/{id}</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Terminate any tunnel</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/anon</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Recent 100 anonymous sessions + remaining TTL</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/metrics</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Live count, latency, error rate, bytes, memory</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/audit-logs</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Paginated audit log (<span class="m3-code">?search&amp;page&amp;limit</span>)</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/config/quotas</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Current global quota policy</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300">PATCH</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/config/quotas</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Update running quota policy (<b>not persisted across restarts</b>)</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">POST</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/maintenance</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Toggle maintenance mode (<span class="m3-code">{ enabled: boolean }</span>)</td></tr>
+            <tr data-tag="admin"><td class="px-3.5 py-2"><span class="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">GET</span></td><td class="px-3.5 py-2 font-mono">/api/v1/admin/health</td><td class="px-3.5 py-2 text-violet-600 dark:text-violet-300">admin</td><td class="px-3.5 py-2">Uptime, live count, store counts, maintenance state</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Environment Variables -->
+    <section id="env" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Environment variables</h2>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">
+        Validated at startup in <span class="m3-code">packages/shared/src/config.ts</span> (also documented in <span class="m3-code">.env.example</span>). When <span class="m3-code">PUBLIC_DOMAIN</span> / <span class="m3-code">PUBLIC_BASE_URL</span> are unset, <span class="m3-code">REPLIT_DOMAINS</span> or <span class="m3-code">REPLIT_DEV_DOMAIN</span> are auto-detected if present.
+      </p>
+      <div class="mt-4 overflow-x-auto rounded-2xl border border-slate-900/10 dark:border-white/[0.08]">
+        <table class="w-full text-left text-xs sm:text-[13px]">
+          <thead class="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-md3-surfaceLow dark:text-slate-400">
+            <tr><th class="px-3.5 py-2.5">Variable</th><th class="px-3.5 py-2.5">Default</th><th class="px-3.5 py-2.5">Notes</th></tr>
+          </thead>
+          <tbody class="divide-y divide-slate-900/10 dark:divide-white/[0.06]">
+            <tr><td class="px-3.5 py-2 font-mono">NODE_ENV</td><td class="px-3.5 py-2 font-mono text-slate-500">development</td><td class="px-3.5 py-2">In <span class="m3-code">production</span>, hides 500 stack traces, omits debug reset tokens, requires &ge;32-char <span class="m3-code">SESSION_SECRET</span>.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">PORT / HOST</td><td class="px-3.5 py-2 font-mono text-slate-500">8080 / 0.0.0.0</td><td class="px-3.5 py-2">Bind port and interface (<span class="m3-code">127.0.0.1</span> restricts to localhost).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">LOG_LEVEL</td><td class="px-3.5 py-2 font-mono text-slate-500">info</td><td class="px-3.5 py-2">Structured JSON logger level (<span class="m3-code">debug</span>, <span class="m3-code">info</span>, <span class="m3-code">warn</span>, <span class="m3-code">error</span>).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">PUBLIC_DOMAIN / PUBLIC_BASE_URL</td><td class="px-3.5 py-2 font-mono text-slate-500">localhost:8080 / http://localhost:8080</td><td class="px-3.5 py-2">Public URL printed in CLI/API/docs. Auto-derived from <span class="m3-code">REPLIT_DOMAINS</span> / <span class="m3-code">REPLIT_DEV_DOMAIN</span> if unset.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">TRUST_PROXY</td><td class="px-3.5 py-2 font-mono text-slate-500">false</td><td class="px-3.5 py-2">Set <span class="m3-code">true</span> only behind a trusted proxy (Caddy/Replit) to honor <span class="m3-code">X-Forwarded-For</span> &amp; <span class="m3-code">X-Forwarded-Proto</span>.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">SESSION_SECRET</td><td class="px-3.5 py-2 font-mono text-slate-500">dev fallback</td><td class="px-3.5 py-2">Required &ge;32 chars in production; also keys anonymous IP hashing.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">DATA_DIR / DATA_FILE</td><td class="px-3.5 py-2 font-mono text-slate-500">./data / tmin.json</td><td class="px-3.5 py-2">Directory and filename for the durable JSON store.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">ADMIN_USERNAME / PASSWORD / EMAIL</td><td class="px-3.5 py-2 font-mono text-slate-500">admin / "" / admin@example.com</td><td class="px-3.5 py-2">First-boot admin bootstrap only (skipped if <span class="m3-code">ADMIN_PASSWORD</span> empty).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">ANONYMOUS_TUNNEL_TTL_SECONDS</td><td class="px-3.5 py-2 font-mono text-slate-500">600</td><td class="px-3.5 py-2">Allowed <span class="m3-code">1..7200</span>. Server-enforced anonymous session lifetime (10 min default).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">ANONYMOUS_MAX_PER_IP</td><td class="px-3.5 py-2 font-mono text-slate-500">2</td><td class="px-3.5 py-2">Active anonymous sessions allowed per hashed IP.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">ANONYMOUS_ABUSE_BLOCK_SECONDS</td><td class="px-3.5 py-2 font-mono text-slate-500">900</td><td class="px-3.5 py-2">Cooldown applied when an IP hits <span class="m3-code">ANONYMOUS_MAX_PER_IP</span>.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">ANONYMOUS_MAX_BODY_BYTES</td><td class="px-3.5 py-2 font-mono text-slate-500">524288</td><td class="px-3.5 py-2">512 KB default body cap for anonymous tunnels.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">REQUIRE_APPROVAL</td><td class="px-3.5 py-2 font-mono text-slate-500">true</td><td class="px-3.5 py-2">New signups start <span class="m3-code">pending</span> until approved by an admin in <span class="m3-code">/admin</span>.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">INSPECTOR_ENABLED / MAX_ENTRIES / MAX_BODY_BYTES</td><td class="px-3.5 py-2 font-mono text-slate-500">true / 500 / 4096</td><td class="px-3.5 py-2">Request inspector retention and body preview cap (opt-in per route).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">WEBHOOK_ALLOW_PRIVATE</td><td class="px-3.5 py-2 font-mono text-slate-500">false (prod)</td><td class="px-3.5 py-2">Block private/loopback webhook URLs in production.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">FREE_MAX_CONCURRENT_TUNNELS</td><td class="px-3.5 py-2 font-mono text-slate-500">3</td><td class="px-3.5 py-2">Allowed <span class="m3-code">1..10</span> (active slots are 1..3).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">FREE_UPLOAD_LIMIT_BYTES / DOWNLOAD</td><td class="px-3.5 py-2 font-mono text-slate-500">1073741824 (1 GiB)</td><td class="px-3.5 py-2">Daily UTC quota per direction (<span class="m3-code">-1</span> unlimited).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">USAGE_WARN_PERCENT</td><td class="px-3.5 py-2 font-mono text-slate-500">80</td><td class="px-3.5 py-2">Threshold percentage for dashboard usage warnings.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">REQUEST_TIMEOUT_MS / MAX_CONCURRENT_PER_TUNNEL</td><td class="px-3.5 py-2 font-mono text-slate-500">30000 / 50</td><td class="px-3.5 py-2">Gateway request timeout and in-flight request limit per tunnel.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">MAX_BODY_BYTES</td><td class="px-3.5 py-2 font-mono text-slate-500">10485760</td><td class="px-3.5 py-2">10 MiB default HTTP body limit (CLI also caps request reassembly at 10 MiB).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">WS_MAX_FRAME_BYTES / WS_MAX_LIFETIME_SECONDS</td><td class="px-3.5 py-2 font-mono text-slate-500">1048576 / 3600</td><td class="px-3.5 py-2">Public WebSocket bridge max frame (1 MiB) and max duration (1h).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">HEARTBEAT_INTERVAL_MS / TIMEOUT_MS</td><td class="px-3.5 py-2 font-mono text-slate-500">25000 / 60000</td><td class="px-3.5 py-2">Tunnel WS keepalive interval and dead-socket timeout.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">SHUTDOWN_DRAIN_MS</td><td class="px-3.5 py-2 font-mono text-slate-500">10000</td><td class="px-3.5 py-2">Graceful drain window on <span class="m3-code">SIGTERM</span>/<span class="m3-code">SIGINT</span>.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">RATE_AUTH / RATE_API / RATE_PUBLIC _PER_MIN</td><td class="px-3.5 py-2 font-mono text-slate-500">20 / 300 / 600</td><td class="px-3.5 py-2">Fixed-window per-IP rate limits per minute.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">REQUEST_LOG / AUDIT _RETENTION_DAYS</td><td class="px-3.5 py-2 font-mono text-slate-500">7 / 90</td><td class="px-3.5 py-2">Sweeper retention pruning (capped at 2000 req logs / 5000 audit rows).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">ANON_CLEANUP_INTERVAL_MS</td><td class="px-3.5 py-2 font-mono text-slate-500">60000</td><td class="px-3.5 py-2">Sweeper cadence upper bound (runs every <span class="m3-code">min(val, 30000)</span> ms).</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">TMIN_WEB_DIR</td><td class="px-3.5 py-2 font-mono text-slate-500">repo web/</td><td class="px-3.5 py-2">Override location of static <span class="m3-code">web/</span> UI directory.</td></tr>
+            <tr><td class="px-3.5 py-2 font-mono">MAINTENANCE_MODE</td><td class="px-3.5 py-2 font-mono text-slate-500">false</td><td class="px-3.5 py-2"><span class="m3-code">true</span> boots rejecting public tunnel traffic (<span class="m3-code">503</span>); admin &amp; health stay up.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Error Codes -->
+    <section id="errors" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Common error codes</h2>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Defined in <span class="m3-code">packages/shared/src/errors.ts</span> and returned as <span class="m3-code">{ error: { code, message }, requestId }</span>.</p>
+      <div class="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+        <div class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><span class="m3-code">ROUTE_OFFLINE</span> <span class="text-slate-500">502</span><p class="mt-1 text-slate-600 dark:text-slate-400">Named/active anon route has no live CLI connected.</p></div>
+        <div class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><span class="m3-code">ANON_EXPIRED</span> <span class="text-slate-500">410</span><p class="mt-1 text-slate-600 dark:text-slate-400">Anonymous session reached server-enforced TTL.</p></div>
+        <div class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><span class="m3-code">TUNNEL_LIMIT_REACHED</span> <span class="text-slate-500">429</span><p class="mt-1 text-slate-600 dark:text-slate-400">Concurrent tunnel cap reached; stop an active tunnel.</p></div>
+        <div class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><span class="m3-code">QUOTA_EXCEEDED_*</span> <span class="text-slate-500">429</span><p class="mt-1 text-slate-600 dark:text-slate-400">Daily upload or download quota exhausted (resets 00:00 UTC).</p></div>
+        <div class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><span class="m3-code">AUTHORIZATION_PENDING</span> <span class="text-slate-500">400</span><p class="mt-1 text-slate-600 dark:text-slate-400">Waiting for browser approval at <span class="m3-code">/device</span>.</p></div>
+        <div class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><span class="m3-code">MAINTENANCE_MODE</span> <span class="text-slate-500">503</span><p class="mt-1 text-slate-600 dark:text-slate-400">Public gateway closed by admin toggle or env.</p></div>
+      </div>
+    </section>
+
+    <!-- Quotas -->
+    <section id="quotas" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Upload &amp; download quotas</h2>
+      <p class="mt-2.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        Convention: <b class="text-slate-900 dark:text-white">upload</b> = public &rarr; local request body bytes; <b class="text-slate-900 dark:text-white">download</b> = local &rarr; public response body bytes (also metered for bridged WebSocket frames). Defaults: <b>1 GiB/UTC day</b> each (<span class="m3-code">FREE_UPLOAD_LIMIT_BYTES</span>, <span class="m3-code">FREE_DOWNLOAD_LIMIT_BYTES</span>).
+      </p>
+      <p class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        Hot byte counters flush to the JSON store every 5s. Dashboards warn at <span class="m3-code">USAGE_WARN_PERCENT</span> (80%). Admins are uncapped (<span class="m3-code">-1</span>). Exhaustion blocks traffic fail-closed with <span class="m3-code">QUOTA_EXCEEDED_UPLOAD</span> or <span class="m3-code">QUOTA_EXCEEDED_DOWNLOAD</span>.
+      </p>
+    </section>
+
+    <!-- Deployment & TLS -->
+    <div class="grid gap-5 md:grid-cols-2">
+      <section id="deploy" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 dark:border-white/[0.08] dark:bg-md3-surface">
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Cloudflare Workers &amp; Self-hosted deployment</h2>
+        <div class="m3-pre-wrap mt-3 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-100 dark:border-white/10 dark:bg-md3-bg">
+          <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-[11px] text-slate-400">
+            <span class="font-mono">cloudflare workers (wrangler)</span>
+            <button type="button" data-copy-block class="rounded-full px-2 py-0.5 hover:bg-white/10">Copy</button>
+          </div>
+          <pre class="overflow-x-auto p-3.5 font-mono text-[12px] leading-relaxed">wrangler secret put SESSION_SECRET
+wrangler secret put ADMIN_PASSWORD
+wrangler deploy</pre>
+        </div>
+        <div class="m3-pre-wrap mt-3 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-100 dark:border-white/10 dark:bg-md3-bg">
+          <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-[11px] text-slate-400">
+            <span class="font-mono">node single-server start</span>
+            <button type="button" data-copy-block class="rounded-full px-2 py-0.5 hover:bg-white/10">Copy</button>
+          </div>
+          <pre class="overflow-x-auto p-3.5 font-mono text-[12px] leading-relaxed">npm ci --omit=dev &amp;&amp; npm run build
+NODE_ENV=production \
+  SESSION_SECRET=$(openssl rand -hex 32) \
+  ADMIN_PASSWORD='strong-password-here' \
+  PUBLIC_BASE_URL=https://tunnel.example.com \
+  TRUST_PROXY=true \
+  DATA_DIR=/var/lib/tmin npm start</pre>
+        </div>
+        <p class="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+          Single-server mode: run under <span class="m3-code">systemd</span> (<span class="m3-code">Restart=always</span>) and back up <span class="m3-code">DATA_DIR/DATA_FILE</span> (default <span class="m3-code">./data/tmin.json</span>). Replit import configs (<span class="m3-code">.replit</span>, <span class="m3-code">replit.nix</span>) are also included as-is.
+        </p>
+      </section>
+
+      <section id="tls" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 dark:border-white/[0.08] dark:bg-md3-surface">
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">TLS &amp; reverse proxy</h2>
+        <p class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+          Point an <span class="m3-code">A</span> record (<span class="m3-code">tunnel.example.com &rarr; server IP</span>) and terminate TLS with Caddy (example: <span class="m3-code">deployment/Caddyfile</span>).
+        </p>
+        <p class="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+          Note: <span class="m3-code">deployment/Caddyfile</span> uses <span class="m3-code">{$DOMAIN}</span> and upstream <span class="m3-code">tmin:8080</span> — when running Caddy on the same host without a container network, change the upstream to <span class="m3-code">127.0.0.1:8080</span> and export <span class="m3-code">DOMAIN=tunnel.example.com</span>. Set <span class="m3-code">TRUST_PROXY=true</span> on tmin only behind that proxy.
+        </p>
+      </section>
+    </div>
+
+    <!-- Admin & Web UI -->
+    <section id="admin" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Administration</h2>
+      <p class="mt-2.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        Admins manage users (suspend/reactivate, per-user quota overrides, roles, renames, session revocation, password resets), live tunnels, anonymous sessions, audit logs, maintenance mode, and server metrics from <a href="/admin" class="font-medium text-emerald-700 dark:text-brand-300">/admin</a>. Every privileged action is audit-logged.
+      </p>
+      <div class="mt-4 rounded-2xl bg-slate-50 p-4 dark:bg-md3-surfaceLow">
+        <h3 class="text-sm font-semibold text-slate-900 dark:text-white">How to bootstrap and log in as admin</h3>
+        <ol class="mt-2 list-decimal space-y-1 pl-5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+          <li>Set <span class="m3-code">ADMIN_USERNAME</span> (default <span class="m3-code">admin</span>), <span class="m3-code">ADMIN_PASSWORD</span>, and optional <span class="m3-code">ADMIN_EMAIL</span> <b>before first start</b>.</li>
+          <li>Start the server — the admin row is created once if no matching admin exists.</li>
+          <li>Sign in at <a href="/login" class="font-medium text-emerald-700 dark:text-brand-300">/login</a>; <a href="/admin" class="font-medium text-emerald-700 dark:text-brand-300">/admin</a> unlocks automatically.</li>
+        </ol>
+        <p class="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
+          Restarts <b>never</b> overwrite an existing admin password. Global quota edits in <span class="m3-code">/admin</span> (<span class="m3-code">PATCH /api/v1/admin/config/quotas</span>) are <b>persisted</b> in <span class="m3-code">settings.quotas</span> across restarts.
+        </p>
+      </div>
+    </section>
+
+    <section id="ui" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Web console pages</h2>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Static HTML + vanilla JS + Tailwind CSS CDN pages served from <span class="m3-code">web/</span> (pure REST clients; all authz stays server-side):</p>
+      <div class="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+        <a href="/" class="rounded-2xl border border-slate-900/10 p-3.5 transition hover:border-emerald-500/40 dark:border-white/[0.08]"><div class="font-mono font-semibold text-emerald-700 dark:text-brand-300">/</div><p class="mt-1 text-slate-600 dark:text-slate-400">Landing page &amp; quickstart.</p></a>
+        <a href="/login" class="rounded-2xl border border-slate-900/10 p-3.5 transition hover:border-emerald-500/40 dark:border-white/[0.08]"><div class="font-mono font-semibold text-emerald-700 dark:text-brand-300">/login &amp; /register</div><p class="mt-1 text-slate-600 dark:text-slate-400">Cookie auth &amp; account signup.</p></a>
+        <a href="/dashboard" class="rounded-2xl border border-slate-900/10 p-3.5 transition hover:border-emerald-500/40 dark:border-white/[0.08]"><div class="font-mono font-semibold text-emerald-700 dark:text-brand-300">/dashboard</div><p class="mt-1 text-slate-600 dark:text-slate-400">Tunnels, routes, usage, tokens, sessions, password.</p></a>
+        <a href="/admin" class="rounded-2xl border border-slate-900/10 p-3.5 transition hover:border-emerald-500/40 dark:border-white/[0.08]"><div class="font-mono font-semibold text-emerald-700 dark:text-brand-300">/admin</div><p class="mt-1 text-slate-600 dark:text-slate-400">Users, live tunnels, anon, quotas, audit, maintenance.</p></a>
+        <a href="/device" class="rounded-2xl border border-slate-900/10 p-3.5 transition hover:border-emerald-500/40 dark:border-white/[0.08]"><div class="font-mono font-semibold text-emerald-700 dark:text-brand-300">/device</div><p class="mt-1 text-slate-600 dark:text-slate-400">Approve or deny <span class="m3-code">tmin login</span> codes.</p></a>
+        <div class="rounded-2xl border border-slate-900/10 p-3.5 dark:border-white/[0.08]"><div class="font-mono font-semibold text-slate-700 dark:text-slate-300">web/offline.html (502)</div><p class="mt-1 text-slate-600 dark:text-slate-400">Rendered when a valid route has no live tunnel.</p></div>
+      </div>
+    </section>
+
+    <!-- Security, Monitoring, Troubleshooting -->
+    <div class="grid gap-5 md:grid-cols-2">
+      <section id="security" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 dark:border-white/[0.08] dark:bg-md3-surface">
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Security highlights</h2>
+        <p class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+          See <span class="m3-code">SECURITY.md</span> for the full threat model. Key controls: server-authoritative checks, segment-aware path matching, single-pass <span class="m3-code">decodeURI</span>, bounded buffers &amp; chunk queues, fail-closed quota/auth/maintenance gates, scrypt passwords, SHA-256 hashed tokens/sessions/device codes, secret redaction in logs, strict <span class="m3-code">PAGE_CSP</span>, and generic 500s in production.
+        </p>
+      </section>
+
+      <section id="monitor" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 dark:border-white/[0.08] dark:bg-md3-surface">
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Operational monitoring</h2>
+        <ul class="mt-2 space-y-1.5 text-sm text-slate-600 dark:text-slate-300 list-disc pl-5">
+          <li><span class="m3-code">GET /health</span> — public liveness (<span class="m3-code">{ ok, service, uptimeSeconds }</span>).</li>
+          <li><span class="m3-code">GET /ready</span> — readiness (<span class="m3-code">{ ready, users, maintenance }</span>).</li>
+          <li><span class="m3-code">GET /api/v1/admin/metrics</span> &amp; <span class="m3-code">/api/v1/admin/health</span> — live tunnels, avg latency, 5xx error rate, live bytes, memory.</li>
+          <li><span class="m3-code">GET /api/v1/tunnels/:id/metrics</span> — per-tunnel stats + last 50 requests.</li>
+        </ul>
+      </section>
+    </div>
+
+    <section id="trouble" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Troubleshooting</h2>
+      <div class="m3-pre-wrap mt-3 overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900 text-slate-100 dark:border-white/10 dark:bg-md3-bg">
+        <div class="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] text-slate-400">
+          <span class="font-mono">diagnostics</span>
+          <button type="button" data-copy-block class="rounded-full px-2.5 py-0.5 hover:bg-white/10">Copy</button>
+        </div>
+        <pre class="overflow-x-auto p-4 font-mono text-[13px] leading-relaxed">tmin doctor          <span class="text-slate-500"># checks server URL, DNS, TCP/TLS, /health, auth token</span>
+tmin status          <span class="text-slate-500"># active local tunnels + server identity</span>
+tmin usage --json    <span class="text-slate-500"># inspect remaining daily bandwidth</span></pre>
+      </div>
+      <p class="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        If a named route displays the 502 offline page, verify <span class="m3-code">tmin http &lt;port&gt;</span> is running. If <span class="m3-code">forgot-password</span> does not return a <span class="m3-code">resetToken</span> in production, ask an admin to reset your password from <span class="m3-code">/admin</span>.
+      </p>
+    </section>
+
+    <!-- Implemented Advanced Features: Route Policies, Inspector, Webhooks + Planned Custom Domains -->
+    <div class="grid gap-5 md:grid-cols-2">
+      <section id="access" data-doc-section class="rounded-3xl border border-emerald-500/25 bg-emerald-500/[0.05] p-6">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Access policies, inspector &amp; webhooks</h2>
+          <span class="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-brand-300">Implemented</span>
+        </div>
+        <ul class="mt-2.5 space-y-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300 list-disc pl-4">
+          <li><b>Per-route policies:</b> <span class="m3-code">public</span>, <span class="m3-code">basic</span> (HTTP Basic), <span class="m3-code">bearer</span>, <span class="m3-code">ip_allowlist</span> (IP/CIDR), or revocable <span class="m3-code">share_token</span> (<span class="m3-code">?tmin_share=</span> / <span class="m3-code">X-Tmin-Share</span>) enforced on HTTP &amp; WS upgrades.</li>
+          <li><b>Request Inspector &amp; Replay:</b> Opt-in per route; captures redacted headers + bounded body previews (<span class="m3-code">4 KB</span>) with 1-click live replay in <a href="/dashboard#inspector" class="font-medium text-emerald-700 dark:text-brand-300">/dashboard</a>.</li>
+          <li><b>Signed Webhooks:</b> <span class="m3-code">HMAC-SHA256</span> (<span class="m3-code">X-Tmin-Signature</span>) notifications for <span class="m3-code">tunnel.online</span>, <span class="m3-code">tunnel.offline</span>, <span class="m3-code">quota.exceeded</span>, and <span class="m3-code">route.policy_denied</span>.</li>
+        </ul>
+      </section>
+
+      <section id="domains" data-doc-section class="rounded-3xl border border-rose-500/25 bg-rose-500/[0.06] p-6">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Custom domains</h2>
+          <span class="rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">Not implemented</span>
+        </div>
+        <p class="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+          Automated per-user custom domain binding (DNS TXT verification + dynamic per-domain TLS) is planned (Milestone H) and <b>not implemented</b> in code. Path routing (<span class="m3-code">/&lt;username&gt;[/2|/3]</span>) on <span class="m3-code">PUBLIC_DOMAIN</span> is the supported mode.
+        </p>
+      </section>
+    </div>
+
+    <section id="roadmap" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-xl font-semibold text-slate-900 dark:text-white">Known limitations &amp; planned features (Milestone H)</h2>
+        <span class="rounded-full bg-amber-500/15 px-3 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">Honest status</span>
+      </div>
+      <ul class="mt-3 grid gap-2 sm:grid-cols-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+        <li class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><b>Single-instance only:</b> Multi-instance mode (Postgres + Redis pub/sub) is <b>not implemented</b>. Live registry is process-local.</li>
+        <li class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><b>No TCP tunnels:</b> Only HTTP/1.1 methods and WebSocket upgrades are bridged; raw TCP tunnels are planned.</li>
+        <li class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><b>No outbound email delivery:</b> <span class="m3-code">forgot-password</span> does not send emails; dev mode returns the token directly.</li>
+        <li class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><b>Opt-in Request Inspector:</b> Body previews are bounded (<span class="m3-code">4 KB</span> default) and disabled until toggled on per route.</li>
+        <li class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><b>Admin quota edits persisted:</b> <span class="m3-code">PATCH /api/v1/admin/config/quotas</span> now persists in the store across restarts.</li>
+        <li class="rounded-2xl bg-slate-50 p-3 dark:bg-md3-surfaceLow"><b>No Docker / CLI auto-update:</b> Docker was intentionally removed; <span class="m3-code">tmin update</span> prints git pull + rebuild steps.</li>
+      </ul>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq" data-doc-section class="rounded-3xl border border-slate-900/10 bg-white p-6 sm:p-7 dark:border-white/[0.08] dark:bg-md3-surface">
+      <h2 class="text-xl font-semibold text-slate-900 dark:text-white">FAQ</h2>
+      <div class="mt-4 divide-y divide-slate-900/10 text-sm dark:divide-white/[0.06]">
+        <div class="py-3 first:pt-0">
+          <div class="font-semibold text-slate-900 dark:text-white">Does my URL change on reconnect?</div>
+          <p class="mt-1 text-slate-600 dark:text-slate-400">No for registered accounts (<span class="m3-code">/&lt;username&gt;</span> is permanent). Anonymous sessions (<span class="m3-code">/a-xxxxxx</span>) keep the same path and original expiry on reconnect until the server restarts or TTL expires.</p>
+        </div>
+        <div class="py-3">
+          <div class="font-semibold text-slate-900 dark:text-white">Can someone steal my offline route?</div>
+          <p class="mt-1 text-slate-600 dark:text-slate-400">No — route ownership is persisted per account in the JSON store; offline routes serve the 502 offline page.</p>
+        </div>
+        <div class="py-3">
+          <div class="font-semibold text-slate-900 dark:text-white">Why scrypt instead of Argon2id?</div>
+          <p class="mt-1 text-slate-600 dark:text-slate-400">Using Node's builtin <span class="m3-code">scrypt</span> avoids native C++ build dependencies, keeping installs ~3 MB and portable across Termux and minimal hosts.</p>
+        </div>
+        <div class="py-3 last:pb-0">
+          <div class="font-semibold text-slate-900 dark:text-white">Why does <span class="m3-code">tmin</span> have a <span class="m3-code">postinstall</span> Termux script?</div>
+          <p class="mt-1 text-slate-600 dark:text-slate-400">Termux lacks <span class="m3-code">/usr/bin/env</span>; <span class="m3-code">scripts/termux-link.js</span> converts global npm symlinks into tiny <span class="m3-code">sh</span> wrappers execing <span class="m3-code">node</span> directly (no-op on standard Linux/macOS/Windows).</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="flex flex-wrap items-center justify-between gap-3 px-2 pb-12 pt-2 text-xs text-slate-500">
+      <span>tmin v{{version}} · self-hosted tunneling</span>
+      <div class="flex items-center gap-4">
+        <a href="/openapi.json" class="hover:text-slate-800 dark:hover:text-slate-300">OpenAPI</a>
+        <a href="/health" class="hover:text-slate-800 dark:hover:text-slate-300">Health</a>
+        <a href="/ready" class="hover:text-slate-800 dark:hover:text-slate-300">Ready</a>
+        <a href="/" class="hover:text-slate-800 dark:hover:text-slate-300">Home</a>
+      </div>
+    </footer>
   </main>
 </div>
+
+<!-- Material You Scroll-to-top FAB -->
+<button id="scrollTopFab" type="button" aria-label="Back to top" class="hidden fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-lg transition hover:bg-emerald-500 dark:bg-brand-400 dark:text-slate-950 dark:hover:bg-brand-300">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>
+</button>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var savedTheme = null;
+  try { savedTheme = localStorage.getItem("tmin_docs_theme"); } catch (_) {}
+  if (savedTheme === "light") root.classList.remove("dark");
+  else root.classList.add("dark");
+
+  var themeBtn = document.getElementById("themeToggle");
+  if (themeBtn) {
+    themeBtn.addEventListener("click", function () {
+      var isDark = root.classList.toggle("dark");
+      try { localStorage.setItem("tmin_docs_theme", isDark ? "dark" : "light"); } catch (_) {}
+    });
+  }
+
+  // Copy buttons inside code blocks
+  var copyBtns = document.querySelectorAll("[data-copy-block]");
+  for (var i = 0; i < copyBtns.length; i++) {
+    copyBtns[i].addEventListener("click", function () {
+      var btn = this;
+      var wrap = btn.closest(".m3-pre-wrap");
+      var pre = wrap ? wrap.querySelector("pre") : null;
+      if (!pre) return;
+      var text = pre.textContent || "";
+      if (window.Tm && window.Tm.copy) {
+        window.Tm.copy(text);
+      } else if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).catch(function () {});
+      }
+      var old = btn.textContent;
+      btn.textContent = "Copied!";
+      setTimeout(function () { btn.textContent = old; }, 1400);
+    });
+  }
+
+  // REST API category filter tabs
+  var apiTabs = document.querySelectorAll("[data-api-tag]");
+  var apiRows = document.querySelectorAll("#apiRows tr");
+  for (var j = 0; j < apiTabs.length; j++) {
+    apiTabs[j].addEventListener("click", function () {
+      var tag = this.getAttribute("data-api-tag");
+      for (var k = 0; k < apiTabs.length; k++) {
+        var active = apiTabs[k] === this;
+        apiTabs[k].className = active
+          ? "api-tab rounded-full bg-emerald-600 px-3.5 py-1.5 font-medium text-white dark:bg-brand-400 dark:text-slate-950"
+          : "api-tab rounded-full bg-slate-100 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-200 dark:bg-md3-surfaceHigh dark:text-slate-300";
+      }
+      for (var r = 0; r < apiRows.length; r++) {
+        var rTag = apiRows[r].getAttribute("data-tag");
+        apiRows[r].style.display = (tag === "all" || rTag === tag) ? "" : "none";
+      }
+    });
+  }
+
+  // Live documentation search (desktop + mobile + '/' shortcut)
+  var searchDesktop = document.getElementById("docSearch");
+  var searchMobile = document.getElementById("docSearchMobile");
+  var banner = document.getElementById("searchBanner");
+  var countEl = document.getElementById("searchCount");
+  var clearBtn = document.getElementById("clearSearch");
+  var sections = document.querySelectorAll("[data-doc-section]");
+
+  function applyFilter(q) {
+    var query = (q || "").trim().toLowerCase();
+    if (searchDesktop && searchDesktop.value !== q) searchDesktop.value = q;
+    if (searchMobile && searchMobile.value !== q) searchMobile.value = q;
+    if (!query) {
+      for (var s = 0; s < sections.length; s++) sections[s].style.display = "";
+      if (banner) { banner.classList.add("hidden"); banner.classList.remove("flex"); }
+      return;
+    }
+    var shown = 0;
+    for (var s2 = 0; s2 < sections.length; s2++) {
+      var match = (sections[s2].textContent || "").toLowerCase().indexOf(query) !== -1;
+      sections[s2].style.display = match ? "" : "none";
+      if (match) shown++;
+    }
+    if (banner && countEl) {
+      countEl.textContent = "Found " + shown + " matching section" + (shown === 1 ? "" : "s") + " for \"" + q.trim() + "\"";
+      banner.classList.remove("hidden");
+      banner.classList.add("flex");
+    }
+  }
+  if (searchDesktop) searchDesktop.addEventListener("input", function () { applyFilter(this.value); });
+  if (searchMobile) searchMobile.addEventListener("input", function () { applyFilter(this.value); });
+  if (clearBtn) clearBtn.addEventListener("click", function () { applyFilter(""); });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "/" && document.activeElement && ["INPUT", "TEXTAREA"].indexOf(document.activeElement.tagName) === -1) {
+      if (searchDesktop) { e.preventDefault(); searchDesktop.focus(); }
+    } else if (e.key === "Escape" && searchDesktop && searchDesktop.value) {
+      applyFilter("");
+    }
+  });
+
+  // Active sidebar highlight via IntersectionObserver
+  var navLinks = document.querySelectorAll(".m3-nav-link");
+  if ("IntersectionObserver" in window && navLinks.length) {
+    var linkById = {};
+    for (var n = 0; n < navLinks.length; n++) {
+      var href = navLinks[n].getAttribute("href");
+      if (href && href.charAt(0) === "#") linkById[href.slice(1)] = navLinks[n];
+    }
+    var obs = new IntersectionObserver(function (entries) {
+      for (var e = 0; e < entries.length; e++) {
+        if (entries[e].isIntersecting) {
+          var id = entries[e].target.id;
+          if (!linkById[id]) continue;
+          for (var x = 0; x < navLinks.length; x++) navLinks[x].classList.remove("active");
+          linkById[id].classList.add("active");
+        }
+      }
+    }, { rootMargin: "-20% 0px -65% 0px" });
+    for (var s3 = 0; s3 < sections.length; s3++) obs.observe(sections[s3]);
+  }
+
+  var mobLinks = document.querySelectorAll(".m3-mob-link");
+  var navMenu = document.getElementById("navMenu");
+  for (var m = 0; m < mobLinks.length; m++) {
+    mobLinks[m].addEventListener("click", function () {
+      if (navMenu) navMenu.classList.add("hidden");
+    });
+  }
+
+  // Scroll-to-top FAB
+  var fab = document.getElementById("scrollTopFab");
+  if (fab) {
+    window.addEventListener("scroll", function () {
+      if (window.scrollY > 420) fab.classList.remove("hidden");
+      else fab.classList.add("hidden");
+    }, { passive: true });
+    fab.addEventListener("click", function () { window.scrollTo({ top: 0, behavior: "smooth" }); });
+  }
+})();
+</script>
 </body>
 </html>

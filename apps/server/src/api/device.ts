@@ -165,6 +165,14 @@ export async function handleDevice(
       sendError(res, "NOT_AUTHENTICATED", "Log in first, then approve the device.", undefined, requestId);
       return true;
     }
+    if (ctx.user.status === "pending") {
+      sendError(res, "ACCOUNT_PENDING", "Account is pending administrator approval.", undefined, requestId);
+      return true;
+    }
+    if (ctx.user.status !== "active") {
+      sendError(res, "ACCOUNT_SUSPENDED", "Account is suspended.", undefined, requestId);
+      return true;
+    }
     const body = (await readJsonBody(req, 4096)) as Record<string, unknown>;
     const action = isRecord(body) && (body.action === "approve" || body.action === "deny" || body.action === "check") ? body.action : null;
     const code = isRecord(body) && typeof body.user_code === "string" ? normalizeUserCode(body.user_code) : "";

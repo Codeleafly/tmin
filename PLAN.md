@@ -9,7 +9,7 @@ Legend: [x] done & verified · [~] partial · [ ] planned
 - [x] Monorepo (npm workspaces: apps/server, apps/cli, packages/protocol, packages/shared)
 - [x] Strict TS, single build to `dist/` (no per-package builds)
 - [x] Env-validated config (`packages/shared/src/config.ts`), fail-fast in production
-- [x] Durable store + versioned migrations (`SCHEMA_VERSION = 4`)
+- [x] Durable store + versioned migrations (`SCHEMA_VERSION = 5`)
 - [x] Structured logger, typed error codes, lint script, docs skeleton
 - Exit: `npm run build && npm test` green.
 
@@ -68,18 +68,20 @@ Legend: [x] done & verified · [~] partial · [ ] planned
 - [x] CI workflow (install → build → typecheck → lint → test)
 - Exit: `npm run smoke` boots the real binary and passes all surface checks.
 
-## Milestone H — Advanced (planned)
-- [ ] Per-route access policies (basic auth / bearer / IP allowlist / share tokens)
+## Milestone H — Advanced
+- [x] Per-route access policies (basic auth / bearer / IP allowlist / share tokens)
+- [x] Request inspector (opt-in, redacted, retention-limited, live replay)
+- [x] Webhook notifications (`HMAC-SHA256` signed) & per-tunnel custom headers
+- [x] Persisted admin quota edits (`settings.quotas`) + Cloudflare Workers + DO SQLite deployment (`apps/worker`, `wrangler.toml`)
+- [x] Private registration approval gate (`/pending` + `/admin` approve/reject) + reduced anonymous limits
 - [ ] Custom domains with DNS verification + TLS automation
-- [ ] Request inspector (opt-in, redacted, retention-limited)
-- [ ] Webhook notifications, per-tunnel headers, idle timeouts toggle
 - [ ] Multi-instance mode (Postgres + Redis pub/sub to reach live tunnels)
 - [ ] TCP tunnels (separate protocol; explicit server-assigned ports)
 - [ ] Email delivery for verification/reset (currently dev-only reset token)
 
 ## Current status
 
-All automated suites green: **69 tests / 22 suites**, `lint OK`, `smoke ALL CHECKS PASSED`.
+All automated suites green: **72 tests / 23 suites**, `lint OK`, `smoke ALL CHECKS PASSED`, and Cloudflare Worker live at `https://tmin.ziprecovery2024-dbc.workers.dev`.
 Unverified in this environment: real Let's Encrypt issuance, multi-instance mode (not implemented), Playwright browser tests (not present — the `web/` console is static REST clients, exercised via API tests, static-analysis checks and smoke).
 
 ## Next priorities (ordered)

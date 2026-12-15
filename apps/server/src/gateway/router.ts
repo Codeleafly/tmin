@@ -11,11 +11,13 @@ import { dispatchToTunnel } from "../tunnels/handler";
 import { snapshotFor, quotaBlockReason, addUsage } from "../usage";
 import { logger } from "../logger";
 import { newId } from "../../../../packages/shared/src/index";
+import { enforceRoutePolicy, captureInspectorEntry } from "./policy";
+import { emitWebhook } from "../api/webhooks";
 
 export const SYSTEM_PREFIXES = new Set([
   "api", "admin", "dashboard", "docs", "login", "logout", "assets",
   "health", "ready", "metrics", "tunnel", "tunnels", "favicon",
-  "register", "device",
+  "register", "device", "pending",
 ]);
 
 const HOP_BY_HOP = new Set([
@@ -92,6 +94,9 @@ export async function handlePublicRequest(req: IncomingMessage, res: ServerRespo
   // Anonymous path-token routes look like /a-xxxx (never collide with usernames:
   // usernames min length 3, tokens contain hyphen+base64url; matched exactly).
   let adm: Admission | null = null;
+  let matchedRoute: import("../db/store").RouteRow | null = null;
+  let shareCookieHeader: string | undefined;
+  const pubIp = clientIp(req, cfg.trustProxy);
   if (parsed.username.startsWith("a-")) {
     // Anonymous routes: token namespace reserved at registration (usernames may not start with "a-").
     const found = admitAnon(store, parsed.username);
@@ -125,6 +130,13 @@ export async function handlePublicRequest(req: IncomingMessage, res: ServerRespo
       return;
     }
     const routePath = parsed.slot === 1 ? `/${parsed.username}` : `/${parsed.username}/${parsed.slot}`;
+    const pol = enforceRoutePolicy(req, res, route, pubIp, requestId);
+    if (!pol.allowed) {
+      emitWebhook(store, owner.id, "route.policy_denied", { routePath, ip: pubIp, status: pol.status });
+      return;
+    }
+    shareCookieHeader = pol.setShareCookie;
+    matchedRoute = route;
     const tunnel = liveByRoute(routePath) ?? undefined;
     if (!tunnel) {
       serveOffline(res, cfg, routePath, requestId);
@@ -135,6 +147,7 @@ export async function handlePublicRequest(req: IncomingMessage, res: ServerRespo
     const snap = snapshotFor(store, owner, cfg);
     const blocked = quotaBlockReason(snap);
     if (blocked) {
+      emitWebhook(store, owner.id, "quota.exceeded", { direction: blocked, routePath });
       sendError(res, blocked === "upload" ? "QUOTA_EXCEEDED_UPLOAD" : "QUOTA_EXCEEDED_DOWNLOAD", "Owner bandwidth quota exhausted for today.", undefined, requestId);
       return;
     }
@@ -158,8 +171,11 @@ export async function handlePublicRequest(req: IncomingMessage, res: ServerRespo
 
   const fwdPath = (parsed.rest || "/") + (rawUrl.includes("?") ? "?" + rawUrl.split("?").slice(1).join("?") : "");
   const headers = cleanHeaders(req.headers);
+  if (matchedRoute?.customHeaders?.request) {
+    for (const [k, v] of Object.entries(matchedRoute.customHeaders.request)) headers[k] = v;
+  }
   headers["x-request-id"] = requestId;
-  headers["x-forwarded-for"] = clientIp(req, cfg.trustProxy);
+  headers["x-forwarded-for"] = pubIp;
   const inboundProto = req.headers["x-forwarded-proto"];
   headers["x-forwarded-proto"] = cfg.trustProxy && typeof inboundProto === "string" && inboundProto.length > 0
     ? inboundProto.split(",")[0].trim()
@@ -195,8 +211,32 @@ export async function handlePublicRequest(req: IncomingMessage, res: ServerRespo
       if (HOP_BY_HOP.has(k.toLowerCase())) continue;
       safe[k] = v;
     }
+    if (matchedRoute?.customHeaders?.response) {
+      for (const [k, v] of Object.entries(matchedRoute.customHeaders.response)) safe[k] = v;
+    }
+    if (shareCookieHeader) {
+      const existing = safe["set-cookie"];
+      safe["set-cookie"] = existing ? (Array.isArray(existing) ? [...existing, shareCookieHeader] : [existing, shareCookieHeader]) : shareCookieHeader;
+    }
     const ms = Date.now() - started;
     logReq(store, requestId, method, pathname, out.status, ms, body.length, total, adm.tunnel.id, adm.routeId);
+    if (matchedRoute) {
+      captureInspectorEntry(store, cfg, matchedRoute, {
+        requestId,
+        tunnelId: adm.tunnel.id,
+        method,
+        path: fwdPath,
+        status: out.status,
+        ms,
+        clientIp: pubIp,
+        reqHeaders: headers,
+        resHeaders: safe,
+        reqBody: body,
+        resChunks: out.chunks,
+        upBytes: body.length,
+        downBytes: total,
+      });
+    }
     if (method === "HEAD") {
       res.writeHead(out.status, { ...safe, "x-request-id": requestId });
       res.end();
@@ -369,6 +409,12 @@ export function handlePublicUpgrade(req: IncomingMessage, socket: Socket, head: 
       socket.destroy();
       return;
     }
+    const pol = enforceRoutePolicy(req, null, route, clientIp(req, cfg.trustProxy), newRequestId());
+    if (!pol.allowed) {
+      socket.write(`HTTP/1.1 ${pol.status === 401 ? "401 Unauthorized" : "403 Forbidden"}\r\n\r\n`);
+      socket.destroy();
+      return;
+    }
     routePath = parsed.slot === 1 ? `/${parsed.username}` : `/${parsed.username}/${parsed.slot}`;
     tunnel = liveByRoute(routePath);
     userId = owner.id;
@@ -451,6 +497,7 @@ function bridgeWs(
     }
     upBytes += buf.length;
     tunnel.upBytes += buf.length;
+    if (userId) addUsage(deps.store, userId, buf.length, 0);
     tunnel.ws.send(JSON.stringify({ type: "ws_frame", requestId, data: buf.toString("base64"), binary: !!isBinary }));
   });
   publicWs.on("close", () => {
@@ -466,7 +513,6 @@ function bridgeWs(
     tunnel.pending.delete(requestId);
     tunnel.inFlight = Math.max(0, tunnel.inFlight - 1);
     if (userId) {
-      addUsage(deps.store, userId, upBytes, 0);
       deps.store.markDirty();
     }
     // Count tunneled bytes toward the meter even for anonymous (visible in tunnel metrics).

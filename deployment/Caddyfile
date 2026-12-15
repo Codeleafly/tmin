@@ -1,10 +1,10 @@
 # Caddy: automatic Let's Encrypt TLS + HTTP/WS reverse proxy to the tmin app.
-# Requires: PUBLIC_DOMAIN env (defaults to tunnel.example.com), A record pointing here.
+# Requires: DOMAIN env (e.g. DOMAIN=tunnel.example.com) and an A record pointing here.
 {$DOMAIN} {
 	encode zstd gzip
 
 	# WebSocket upgrade (tunnel control plane + public WS bridging)
-	reverse_proxy tmin:8080 {
+	reverse_proxy 127.0.0.1:8080 {
 		header_up X-Forwarded-For {remote_host}
 		header_up X-Forwarded-Proto {scheme}
 	}

@@ -15,7 +15,7 @@ const FILE = path.join(DIR, "config.json");
 const RUNTIME = path.join(DIR, "tunnels.json");
 
 export function defaultServer(): string {
-  return process.env.TMIN_SERVER || "http://localhost:8080";
+  return process.env.TMIN_SERVER || "https://tmin.ziprecovery2024-dbc.workers.dev";
 }
 
 export async function loadConfig(): Promise<CliConfig> {

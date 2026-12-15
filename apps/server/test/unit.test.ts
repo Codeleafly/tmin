@@ -139,6 +139,7 @@ describe("static web UI", () => {
       ["/admin", "admin.html"],
       ["/docs", "docs.html"],
       ["/device", "device.html"],
+      ["/pending", "pending.html"],
     ] as Array<[string, string]>) {
       assert.equal(pageFor(route), file, route);
       assert.ok(existsSync(join(dir!, file)), `${file} must exist`);
@@ -148,7 +149,7 @@ describe("static web UI", () => {
   });
 
   it("pages are mobile-responsive, CDN-styled and reference existing assets", () => {
-    for (const file of ["index.html", "login.html", "register.html", "dashboard.html", "admin.html", "docs.html", "device.html", "offline.html"]) {
+    for (const file of ["index.html", "login.html", "register.html", "pending.html", "dashboard.html", "admin.html", "docs.html", "device.html", "offline.html"]) {
       const html = readFileSync(join(dir!, file), "utf8");
       assert.ok(html.includes('name="viewport"'), `${file}: missing viewport meta`);
       assert.ok(html.includes("cdn.tailwindcss.com"), `${file}: Tailwind CDN missing`);
@@ -164,12 +165,12 @@ describe("static web UI", () => {
   });
 
   it("inline and asset scripts parse as valid JavaScript", () => {
-    const files = ["app.js", "login.js", "register.js", "dashboard.js", "admin.js", "device.js"];
+    const files = ["app.js", "login.js", "register.js", "pending.js", "dashboard.js", "admin.js", "device.js"];
     for (const f of files) {
       const src = readFileSync(join(dir!, "assets", f), "utf8");
       assert.doesNotThrow(() => new Function(src), `${f}: syntax error`);
     }
-    for (const f of ["index.html", "login.html", "register.html", "dashboard.html", "admin.html", "device.html", "docs.html"]) {
+    for (const f of ["index.html", "login.html", "register.html", "pending.html", "dashboard.html", "admin.html", "device.html", "docs.html"]) {
       const html = readFileSync(join(dir!, f), "utf8");
       for (const s of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])) {
         assert.doesNotThrow(() => new Function(s), `${f}: inline script syntax error`);
@@ -182,6 +183,9 @@ describe("static web UI", () => {
     const out = renderTemplate("<i>{{baseUrl}}|{{anonTtlSeconds}}|{{anonTtlMinutes}}|{{version}}</i>", cfg);
     assert.ok(!out.includes("{{"), "all placeholders must be replaced");
     assert.ok(out.includes(cfg.publicBaseUrl.replace(/\/$/, "")));
+    const docsOut = renderTemplate(readFileSync(join(dir!, "docs.html"), "utf8"), cfg);
+    assert.ok(!docsOut.includes("{{"), "docs.html must not have unreplaced placeholders");
+    assert.ok(docsOut.includes('id="admin"') && docsOut.includes('id="trouble"'), "docs.html must preserve linked anchors");
   });
 
   it("offline page renders from web/ and escapes the route path", () => {
@@ -206,7 +210,7 @@ describe("static web UI", () => {
 });
 
 describe("db migrations", () => {
-  it("v3 databases upgrade to v4 with an empty deviceAuths table", () => {
+  it("v3/v4 databases upgrade to v5 with deviceAuths, inspector, and webhooks", () => {
     const v3 = {
       schemaVersion: 3,
       users: [], sessions: [], tokens: [], routes: [], anonSessions: [], usage: [],
@@ -215,6 +219,8 @@ describe("db migrations", () => {
     const db = migrate(v3 as unknown as Record<string, unknown>);
     assert.equal(db.schemaVersion, SCHEMA_VERSION);
     assert.deepEqual(db.deviceAuths, []);
+    assert.deepEqual(db.inspector, []);
+    assert.deepEqual(db.webhooks, []);
   });
   it("brand new databases carry deviceAuths", () => {
     const db = migrate({});

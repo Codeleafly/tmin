@@ -98,11 +98,34 @@ export async function http(
 export const post = (base: string, path: string, body: unknown, opts: { cookie?: string; token?: string } = {}) =>
   http(base, "POST", path, { body: JSON.stringify(body), headers: { "content-type": "application/json" }, ...opts });
 
-/** Register+login, returns cookie + user. */
+/** Register+approve+capture session cookie, returns cookie + user. */
 export async function mkUser(base: string, username: string, password = "Password1!"): Promise<{ cookie: string; user: { id: string; username: string } }> {
   const email = `${username}@example.com`;
   const reg = await post(base, "/api/v1/auth/register", { username, email, password });
   if (reg.status !== 201) throw new Error(`register ${username}: ${reg.status} ${reg.body.toString()}`);
+  const created = (reg.json as { user: { id: string; username: string; status?: string } }).user;
+  if (created.status === "pending") {
+    const adminLogin = await new Promise<string>((resolve, reject) => {
+      const u = new URL("/api/v1/auth/login", base);
+      const r = httpRequest(u, { method: "POST", headers: { "content-type": "application/json" } }, (res) => {
+        res.resume();
+        res.on("end", () => resolve((res.headers["set-cookie"]?.[0] || "").split(";")[0]));
+      });
+      r.on("error", reject);
+      r.write(JSON.stringify({ login: "admin", password: "Adminpass1!" }));
+      r.end();
+    });
+    const appRes = await http(base, "PATCH", `/api/v1/admin/users/${created.id}/status`, {
+      cookie: adminLogin,
+      body: JSON.stringify({ status: "active" }),
+      headers: { "content-type": "application/json" },
+    });
+    if (appRes.status !== 200) throw new Error(`approve ${username}: ${appRes.status} ${appRes.body.toString()}`);
+  }
+  const regCookie = (reg.headers["set-cookie"] || "").split(";")[0];
+  if (regCookie.includes("tmin_sid=")) {
+    return { cookie: regCookie, user: created };
+  }
   const loginRes = await new Promise<{ cookie: string }>((resolve, reject) => {
     const u = new URL("/api/v1/auth/login", base);
     const r = httpRequest(u, { method: "POST", headers: { "content-type": "application/json" } }, (res) => {
@@ -113,7 +136,7 @@ export async function mkUser(base: string, username: string, password = "Passwor
     r.write(JSON.stringify({ login: username, password }));
     r.end();
   });
-  return { cookie: loginRes.cookie, user: (reg.json as { user: { id: string; username: string } }).user };
+  return { cookie: loginRes.cookie, user: created };
 }
 
 export async function mkToken(base: string, cookie: string, name = "t"): Promise<string> {
@@ -159,7 +182,7 @@ export class TunnelClient {
               ? { mode: "anonymous", resumeToken: opts.resumeToken }
               : { mode: "anonymous" }
             : { mode: "token", token: opts.token },
-          clientVersion: "test/0.1.0",
+          clientVersion: "test/1.0.0",
         }));
       });
       this.ws.on("message", (raw) => {

@@ -17,6 +17,7 @@ const PAGE_ROUTES: Record<string, string> = {
   "/admin": "admin.html",
   "/docs": "docs.html",
   "/device": "device.html",
+  "/pending": "pending.html",
 };
 
 const MIME: Record<string, string> = {

@@ -6,7 +6,7 @@
 npm run build            # required before tests (tests run from dist/)
 npm run typecheck
 npm run lint
-npm test                 # everything (69 tests / 22 suites)
+npm test                 # everything (72 tests / 23 suites)
 npm run test:unit        # username/route/quota/protocol/password/config rules
 npm run test:integration # accounts, limits, allocation, quota persistence, recovery
 npm run test:e2e         # real HTTP + WS forwarding through a real tunnel
@@ -19,7 +19,7 @@ Reports are plain `node --test` output; suites run from `dist/apps/server/test/*
 
 **unit.test.ts (30)** — username normalization/reserved names (incl. `ready`/`device`)/`a-` namespace; segment-aware route parsing (`/myapp` vs `/myapp2` vs `/myapp/22`); quota math incl. mixed limited/unlimited pairs + warning thresholds; error→status mapping; protocol frame validation incl. oversized/bad-base64 bodies and non-finite heartbeat timestamps; scrypt roundtrip; config fail-fast (production secret, TTL bounds); **static web UI** (every page route resolves to an existing file incl. `offline.html`, viewport meta + Tailwind CDN present, referenced `/assets/*` exist, all inline + asset scripts parse via `new Function`, `{{placeholders}}` render, the offline page renders from `web/` with the route path HTML-escaped); **migrations** v3→v4 and fresh DB keep/populate `deviceAuths`.
 
-**integration.test.ts (8)** — register/duplicate/reserved; login generic failures; tokens (list never shows secrets, revoke = instant 401); sessions; password change + reset (single-use token, old sessions revoked); **3-tunnel limit** (3 live, 4th refused `TUNNEL_LIMIT_REACHED`, frees after stop); **concurrent slot allocation** (10 parallel allocations → 1 row); route release refused while live; **quota exhaustion → 429** and persisted usage row; restart recovery marks stale rows.
+**integration.test.ts (11)** — register/duplicate/reserved; login generic failures; tokens (list never shows secrets, revoke = instant 401); sessions; password change + reset (single-use token, old sessions revoked); **3-tunnel limit** (3 live, 4th refused `TUNNEL_LIMIT_REACHED`, frees after stop); **concurrent slot allocation** (10 parallel allocations → 1 row); route release refused while live; **quota exhaustion → 429** and persisted usage row; restart recovery marks stale rows; **private approval flow** (`pending` blocked with 403 `ACCOUNT_PENDING` → admin approves); **route access policies** (basic + share tokens) + **request inspector capture & replay**; **persisted admin quota edits**.
 
 **e2e.test.ts (9)** — all methods + query/headers/cookies/redirects preserved; forwarded headers reflect the real hop (`x-forwarded-proto: http`, real client IP); HEAD; 2 MiB download stream; 512 KiB upload; 20 simultaneous requests with no response mix-up; offline page + 404; **WebSocket upgrade bridged bidirectionally** (message before local accept — regression-tested); upstream timeout → 504; **anonymous** serves → resume keeps the *same* `expiresAt` → after TTL: `410 ANON_EXPIRED`, unchanged row; per-IP anon limit + abuse cooldown (`ANONYMOUS_ABUSE_BLOCK_SECONDS`) refuses new sessions even after the first ends.
 

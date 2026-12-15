@@ -8,7 +8,7 @@
 ## ADR-2: Durable JSON store with sequential migrations instead of Postgres
 **Context:** Single-server mode is the stated goal; Postgres would add infra weight with no benefit at this stage.
 **Decision:** One JSON document (`DATA_DIR/tmin.json`), atomic writes (`tmp`+rename), in-process serialized transactions, `SCHEMA_VERSION=4` with forward migrations.
-**Consequences:** All invariants (unique username, slot allocation) enforced in the same process with `store.tx` — race-free for a single instance. Documented limitation: no multi-instance; Postgres path is a planned milestone (schema sketch in PLAN.md).
+**Consequences:** All invariants (unique username, slot allocation) enforced in the same process with `store.tx` — race-free for a single instance. Documented limitation: no multi-instance; Postgres + pub/sub path is planned in `PLAN.md` (Milestone H).
 
 ## ADR-3: scrypt instead of Argon2id
 **Context:** Brief recommends Argon2id; Argon2 requires native compilation (`argon2` npm) — breaks the tiny-install constraint and adds build risk.

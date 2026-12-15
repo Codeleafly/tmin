@@ -63,11 +63,11 @@ for (const f of [...cliSrc, ...pkgSrc]) {
 // Route table ↔ handler files
 const openapi = fs.readFileSync(path.join(ROOT, "apps/server/src/api/openapi.ts"), "utf8");
 const routes = [...openapi.matchAll(/path: "(\/api\/v1\/[^"]+)"/g)].map((m) => m[1]);
-const handlers = [
-  fs.readFileSync(path.join(ROOT, "apps/server/src/api/auth.ts"), "utf8"),
-  fs.readFileSync(path.join(ROOT, "apps/server/src/api/resources.ts"), "utf8"),
-  fs.readFileSync(path.join(ROOT, "apps/server/src/api/admin.ts"), "utf8"),
-].join("\n");
+const apiDir = path.join(ROOT, "apps/server/src/api");
+const handlers = fs.readdirSync(apiDir)
+  .filter((n) => n.endsWith(".ts") && n !== "openapi.ts")
+  .map((n) => fs.readFileSync(path.join(apiDir, n), "utf8"))
+  .join("\n");
 for (const r of routes) {
   // dynamic segments appear as regex patterns in handlers; check the static prefix segment
   const seg = r.replace(/\/api\/v1\/?/, "").split("/")[0];

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approval Pending · tmin</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2334d399'/%3E%3Cpath d='M9 12h14M16 12v9' stroke='%23022c22' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = { theme: { extend: {
+  colors: { brand: { 300: "#6ee7b7", 400: "#34d399", 500: "#10b981", 600: "#059669" } },
+  fontFamily: { mono: ["ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "monospace"] },
+} } };
+</script>
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
+<script src="/assets/pending.js" defer></script>
+</head>
+<body class="flex min-h-screen flex-col bg-[#0b1116] text-slate-200 antialiased">
+
+<div class="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+  <div class="absolute -top-36 left-1/2 h-80 w-[44rem] -translate-x-1/2 rounded-full bg-amber-400/10 blur-3xl"></div>
+</div>
+
+<header class="relative z-10">
+  <div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-4">
+    <a href="/" class="flex items-center gap-2.5 font-semibold text-white">
+      <span class="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-400 to-cyan-400 text-slate-950">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 8h14M12 8v11"/></svg>
+      </span>
+      <span class="text-lg tracking-tight">tmin</span>
+    </a>
+    <div class="flex items-center gap-2">
+      <a href="/docs" class="btn-ghost btn-sm">Docs</a>
+      <button id="logoutBtn" type="button" class="btn-ghost btn-sm">Log out</button>
+    </div>
+  </div>
+</header>
+
+<main class="relative z-10 flex flex-1 items-center justify-center px-4 py-10">
+  <div class="w-full max-w-lg fade-in">
+    <div class="card p-7 sm:p-9 text-center">
+      <div class="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-3xl bg-amber-400/15 text-amber-300">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      </div>
+      <div class="inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 text-xs font-medium text-amber-300">
+        <span class="h-1.5 w-1.5 rounded-full bg-amber-300"></span>
+        Waiting for Admin Approval
+      </div>
+      <h1 class="mt-4 text-2xl font-bold text-white">Abhi tak aapka account approve nahi hua hai</h1>
+      <p class="mt-2.5 text-sm leading-relaxed text-slate-400">
+        Your account <span id="pendingUser" class="code">…</span> has been created and is waiting for an administrator to approve it.
+        Once approved, your dashboard, API tokens, and permanent tunnel URLs will unlock automatically.
+      </p>
+
+      <div class="mt-6 rounded-2xl border border-white/10 bg-[#0b1116]/70 p-4 text-left text-xs text-slate-400 space-y-1.5">
+        <div class="flex items-center justify-between"><span>Username</span><span id="pUsername" class="font-mono text-slate-200">—</span></div>
+        <div class="flex items-center justify-between"><span>Email</span><span id="pEmail" class="font-mono text-slate-200">—</span></div>
+        <div class="flex items-center justify-between"><span>Status</span><span id="pStatus" class="badge warn">pending</span></div>
+      </div>
+
+      <div class="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+        <button id="checkBtn" type="button" class="btn-primary">Check approval status</button>
+        <a href="/docs" class="btn-ghost">Read documentation</a>
+      </div>
+      <p id="checkHint" class="mt-4 text-xs text-slate-500">Auto-checking every 8 seconds…</p>
+    </div>
+  </div>
+</main>
+</body>
+</html>

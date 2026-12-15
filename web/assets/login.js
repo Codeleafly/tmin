@@ -23,7 +23,7 @@
 
   // Already logged in? Skip the form.
   Tm.me().then((user) => {
-    if (user) location.replace(next);
+    if (user) location.replace(user.status === "pending" ? "/pending" : next);
   });
 
   form.addEventListener("submit", async (e) => {
@@ -38,8 +38,8 @@
     btn.disabled = true;
     btn.textContent = "Signing in…";
     try {
-      await Tm.api.post("/api/v1/auth/login", { login, password });
-      location.replace(next);
+      const r = await Tm.api.post("/api/v1/auth/login", { login, password });
+      location.replace(r.user && r.user.status === "pending" ? "/pending" : next);
     } catch (err) {
       showError(err.message || "Login failed.");
       btn.disabled = false;
