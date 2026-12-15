@@ -1,4 +1,4 @@
-import { isRecord, str, num, int, port } from "../../shared/src/index";
+import { isRecord, str, num, int, port } from "../../shared/src/validate";
 import type { ClientFrame, ServerFrame } from "./messages";
 
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
@@ -13,6 +13,12 @@ function headersOk(h: unknown): h is Record<string, string> {
     if (typeof v !== "string" || v.length > 8192) return false;
   }
   return true;
+}
+
+function setCookiesOk(sc: unknown): boolean {
+  if (sc === undefined) return true;
+  if (!Array.isArray(sc) || sc.length > 32) return false;
+  return sc.every((c) => typeof c === "string" && c.length <= 8192);
 }
 
 function b64Ok(s: unknown, maxChars: number): s is string {
@@ -35,9 +41,13 @@ export function validateClientFrame(f: unknown): string | null {
       return "hello.auth.mode invalid";
     }
     case "register":
-      if (!int(f.slot, 1, 3)) return "register.slot must be 1..3";
+      if (!int(f.slot, 1, 10)) return "register.slot must be 1..10";
       if (!port(f.localPort)) return "register.localPort invalid";
       if (f.target !== undefined && !str(f.target, 256)) return "register.target invalid";
+      return null;
+    case "register_tcp":
+      if (!port(f.localPort)) return "register_tcp.localPort invalid";
+      if (f.target !== undefined && !str(f.target, 256)) return "register_tcp.target invalid";
       return null;
     case "heartbeat":
       return num(f.at) ? null : "heartbeat.at invalid";
@@ -45,6 +55,7 @@ export function validateClientFrame(f: unknown): string | null {
       if (!str(f.requestId, 64)) return "response_head.requestId invalid";
       if (!int(f.status, 100, 599)) return "response_head.status invalid";
       if (!headersOk(f.headers)) return "response_head.headers invalid";
+      if (!setCookiesOk(f.setCookies)) return "response_head.setCookies invalid";
       return null;
     case "response_chunk":
       if (!str(f.requestId, 64)) return "response_chunk.requestId invalid";
@@ -66,6 +77,16 @@ export function validateClientFrame(f: unknown): string | null {
       if (!str(f.requestId, 64)) return "ws_closed.requestId invalid";
       if (!int(f.code, 1000, 4999)) return "ws_closed.code invalid";
       return null;
+    case "tcp_opened":
+      return str(f.connId, 64) ? null : "tcp_opened.connId invalid";
+    case "tcp_data":
+      if (!str(f.connId, 64)) return "tcp_data.connId invalid";
+      if (!b64Ok(f.data, 100 * 1024)) return "tcp_data.data invalid/too large";
+      return null;
+    case "tcp_close":
+      if (!str(f.connId, 64)) return "tcp_close.connId invalid";
+      if (f.error !== undefined && !str(f.error, 256)) return "tcp_close.error invalid";
+      return null;
     case "bye":
       return null;
     default:
@@ -83,6 +104,14 @@ export function validateServerFrame(f: unknown): string | null {
       if (!str((f as Record<string, unknown>).tunnelId, 64)) return `${t}.tunnelId invalid`;
       if (!str((f as Record<string, unknown>).routePath, 128)) return `${t}.routePath invalid`;
       return null;
+    case "registered_tcp": {
+      const r = f as Record<string, unknown>;
+      if (!str(r.tunnelId, 64)) return "registered_tcp.tunnelId invalid";
+      if (!port(r.publicPort)) return "registered_tcp.publicPort invalid";
+      if (!str(r.publicHost, 256)) return "registered_tcp.publicHost invalid";
+      if (!str(r.publicUrl, 512)) return "registered_tcp.publicUrl invalid";
+      return null;
+    }
     case "request_head": {
       const r = f as unknown as { method: unknown; path: unknown; headers: unknown; requestId: unknown };
       if (!str(r.requestId, 64)) return "request_head.requestId invalid";
@@ -101,6 +130,16 @@ export function validateServerFrame(f: unknown): string | null {
     case "ws_frame":
       if (!str((f as Record<string, unknown>).requestId, 64)) return "ws_frame.requestId invalid";
       return null;
+    case "tcp_open":
+      if (!str((f as Record<string, unknown>).connId, 64)) return "tcp_open.connId invalid";
+      if (!str((f as Record<string, unknown>).remoteIp, 128)) return "tcp_open.remoteIp invalid";
+      return null;
+    case "tcp_data":
+      if (!str((f as Record<string, unknown>).connId, 64)) return "tcp_data.connId invalid";
+      if (!b64Ok((f as Record<string, unknown>).data, 100 * 1024)) return "tcp_data.data invalid";
+      return null;
+    case "tcp_close":
+      return str((f as Record<string, unknown>).connId, 64) ? null : "tcp_close.connId invalid";
     case "heartbeat":
     case "heartbeat_ack":
       return null;

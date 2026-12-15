@@ -1,6 +1,6 @@
 {
   "name": "tmin",
-  "version": "0.1.0",
+  "version": "1.0.1",
   "description": "tmin — self-hosted tunneling platform: CLI + server in one tiny package (runtime dep: ws)",
   "type": "commonjs",
   "bin": {

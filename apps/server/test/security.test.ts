@@ -70,9 +70,10 @@ describe("authorization boundaries", () => {
     assert.ok((audit.json as { data: unknown[] }).data.length >= 1);
     // reactivate for other suites (isolated store per suite file, but keep tidy)
     await http(s.base, "PATCH", `/api/v1/admin/users/${alice.id}/status`, { cookie: loginRaw, body: JSON.stringify({ status: "active" }), headers: { "content-type": "application/json" } });
-    // admin cannot demote self
+    // admin cannot demote or suspend self (or last active admin)
     const adminRow = s.store.db.users.find((u) => u.usernameLower === "admin")!;
     assert.equal((await http(s.base, "PATCH", `/api/v1/admin/users/${adminRow.id}/role`, { cookie: loginRaw, body: JSON.stringify({ role: "user" }), headers: { "content-type": "application/json" } })).status, 403);
+    assert.equal((await http(s.base, "PATCH", `/api/v1/admin/users/${adminRow.id}/status`, { cookie: loginRaw, body: JSON.stringify({ status: "suspended" }), headers: { "content-type": "application/json" } })).status, 403);
   });
 
   it("token revocation kills tunnel auth; sessions revocable", async () => {

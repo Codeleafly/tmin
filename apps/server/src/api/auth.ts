@@ -4,8 +4,10 @@ import type { Store } from "../db/store";
 import { sendJson, sendError, readJsonBody, clientIp } from "../http";
 import { registerUser, findUserByLogin, publicUser } from "../auth/users";
 import { newSessionToken, newBearerToken, sha256Hex } from "../auth/secrets";
-import { sessionCookieName, sessionExpiry, buildSessionCookie, clearSessionCookie, resolveAuth } from "../auth/context";
+import { sessionCookieName, sessionExpiry, buildSessionCookie, clearSessionCookie, resolveAuth, requireActiveUser, requireScope } from "../auth/context";
 import { audit } from "../auth/audit";
+import { generateTotpSecret, verifyTotpCode, buildOtpAuthUri } from "../auth/totp";
+import { pushNotification } from "./notifications";
 import { newId } from "../../../../packages/shared/src/index";
 
 function errCode(e: unknown): string {
@@ -36,8 +38,25 @@ export async function handleAuth(
         username: body.username as string,
         email: body.email as string,
         password: body.password as string,
+        status: cfg.requireApproval ? "pending" : "active",
       });
-      audit(store, { actor: user.usernameLower, action: "auth.register", target: user.id, result: "ok", ip });
+      audit(store, { actor: user.usernameLower, action: "auth.register", target: `${user.id}:${user.status}`, result: "ok", ip });
+      // Auto-sign-in browser session so pending users land on /pending immediately.
+      const { secret, hash } = newSessionToken();
+      const now = Date.now();
+      await store.tx(() => {
+        store.db.sessions.push({
+          id: newId("ses"),
+          userId: user.id,
+          tokenHash: hash,
+          createdAt: now,
+          expiresAt: sessionExpiry(now),
+          ip,
+          ua: String(req.headers["user-agent"] || "").slice(0, 256),
+          revokedAt: null,
+        });
+      });
+      res.setHeader("set-cookie", buildSessionCookie(secret, secure));
       sendJson(res, 201, { user: publicUser(user, cfg) }, requestId);
     } catch (e: unknown) {
       const code = errCode(e) as Parameters<typeof sendError>[1];
@@ -54,12 +73,24 @@ export async function handleAuth(
       return true;
     }
     const user = findUserByLogin(store, body.login as string);
-    const ok = user && user.status === "active" && (await verifyPassword(body.password as string, user.passwordHash));
+    const ok = user && user.status !== "suspended" && (await verifyPassword(body.password as string, user.passwordHash));
     if (!ok) {
       // Generic response: no account enumeration.
       audit(store, { actor: String(body.login).slice(0, 64), action: "auth.login", target: "-", result: "denied", ip });
       sendError(res, "INVALID_CREDENTIALS", "Invalid credentials.", undefined, requestId);
       return true;
+    }
+    if (user.totp?.enabled) {
+      const totpCode = typeof body.totpCode === "string" ? body.totpCode : "";
+      if (!totpCode.trim()) {
+        sendError(res, "TOTP_REQUIRED", "Two-factor authentication code required.", undefined, requestId);
+        return true;
+      }
+      if (!verifyTotpCode(user.totp.secret, totpCode)) {
+        audit(store, { actorId: user.id, actor: user.usernameLower, action: "auth.login", target: user.id, result: "denied:totp", ip });
+        sendError(res, "INVALID_CREDENTIALS", "Invalid two-factor authentication code.", undefined, requestId);
+        return true;
+      }
     }
     const { secret, hash } = newSessionToken();
     const now = Date.now();
@@ -183,12 +214,116 @@ export async function handleAuth(
             if (!cur || s.tokenHash !== sha256Hex(cur)) s.revokedAt = Date.now();
           }
         }
+        if (body.revokeTokens === true) {
+          for (const t of store.db.tokens) {
+            if (t.userId === ctx.user!.id && t.revokedAt === null) t.revokedAt = Date.now();
+          }
+        }
       });
       audit(store, { actorId: ctx.user.id, actor: ctx.user.usernameLower, action: "auth.change-password", target: ctx.user.id, result: "ok", ip });
       sendJson(res, 200, { ok: true }, requestId);
     } catch (e: unknown) {
       sendError(res, "BAD_REQUEST", (e as Error).message, undefined, requestId);
     }
+    return true;
+  }
+
+  // POST /api/v1/auth/totp/setup
+  if (method === "POST" && path === "/api/v1/auth/totp/setup") {
+    const ctx = resolveAuth(store, req);
+    let user: ReturnType<typeof requireActiveUser>;
+    try {
+      user = requireActiveUser(ctx);
+      requireScope(ctx, "api");
+    } catch (e: unknown) {
+      const code = errCode(e) as Parameters<typeof sendError>[1];
+      sendError(res, code, (e as Error).message, undefined, requestId);
+      return true;
+    }
+    if (user.totp?.enabled) {
+      sendError(res, "CONFLICT", "Two-factor authentication is already enabled. Disable it first.", undefined, requestId);
+      return true;
+    }
+    const secret = generateTotpSecret();
+    const now = Date.now();
+    await store.tx(() => {
+      user.totp = { secret, enabled: false, createdAt: now };
+      user.updatedAt = now;
+    });
+    audit(store, { actorId: user.id, actor: user.usernameLower, action: "auth.totp.setup", target: user.id, result: "ok", ip });
+    sendJson(res, 200, {
+      secret,
+      otpauthUrl: buildOtpAuthUri("tmin", user.usernameLower, secret),
+      issuer: "tmin",
+      account: user.usernameLower,
+    }, requestId);
+    return true;
+  }
+
+  // POST /api/v1/auth/totp/verify
+  if (method === "POST" && path === "/api/v1/auth/totp/verify") {
+    const ctx = resolveAuth(store, req);
+    let user: ReturnType<typeof requireActiveUser>;
+    try {
+      user = requireActiveUser(ctx);
+      requireScope(ctx, "api");
+    } catch (e: unknown) {
+      const code = errCode(e) as Parameters<typeof sendError>[1];
+      sendError(res, code, (e as Error).message, undefined, requestId);
+      return true;
+    }
+    if (!user.totp?.secret) {
+      sendError(res, "BAD_REQUEST", "Run TOTP setup first.", undefined, requestId);
+      return true;
+    }
+    const body = (await readJsonBody(req, 4096)) as Record<string, unknown>;
+    const code = isRecord(body) ? body.code : "";
+    if (!verifyTotpCode(user.totp.secret, code)) {
+      sendError(res, "INVALID_CREDENTIALS", "Invalid verification code.", undefined, requestId);
+      return true;
+    }
+    await store.tx(() => {
+      if (user.totp) user.totp.enabled = true;
+      user.updatedAt = Date.now();
+    });
+    audit(store, { actorId: user.id, actor: user.usernameLower, action: "auth.totp.enable", target: user.id, result: "ok", ip });
+    pushNotification(store, user.id, "totp.enabled", "2FA enabled", "Two-factor authentication (TOTP) was enabled on your account.");
+    sendJson(res, 200, { ok: true, totpEnabled: true }, requestId);
+    return true;
+  }
+
+  // POST /api/v1/auth/totp/disable
+  if (method === "POST" && path === "/api/v1/auth/totp/disable") {
+    const ctx = resolveAuth(store, req);
+    let user: ReturnType<typeof requireActiveUser>;
+    try {
+      user = requireActiveUser(ctx);
+      requireScope(ctx, "api");
+    } catch (e: unknown) {
+      const code = errCode(e) as Parameters<typeof sendError>[1];
+      sendError(res, code, (e as Error).message, undefined, requestId);
+      return true;
+    }
+    if (!user.totp?.enabled) {
+      sendError(res, "BAD_REQUEST", "Two-factor authentication is not enabled.", undefined, requestId);
+      return true;
+    }
+    const body = (await readJsonBody(req, 4096)) as Record<string, unknown>;
+    const code = isRecord(body) && typeof body.code === "string" ? body.code : "";
+    const pw = isRecord(body) && typeof body.password === "string" ? body.password : "";
+    const codeOk = code ? verifyTotpCode(user.totp.secret, code) : false;
+    const pwOk = pw ? await verifyPassword(pw, user.passwordHash) : false;
+    if (!codeOk && !pwOk) {
+      sendError(res, "INVALID_CREDENTIALS", "Valid TOTP code or password is required to disable 2FA.", undefined, requestId);
+      return true;
+    }
+    await store.tx(() => {
+      delete user.totp;
+      user.updatedAt = Date.now();
+    });
+    audit(store, { actorId: user.id, actor: user.usernameLower, action: "auth.totp.disable", target: user.id, result: "ok", ip });
+    pushNotification(store, user.id, "totp.disabled", "2FA disabled", "Two-factor authentication (TOTP) was disabled on your account.");
+    sendJson(res, 200, { ok: true, totpEnabled: false }, requestId);
     return true;
   }
 

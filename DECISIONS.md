@@ -7,8 +7,8 @@
 
 ## ADR-2: Durable JSON store with sequential migrations instead of Postgres
 **Context:** Single-server mode is the stated goal; Postgres would add infra weight with no benefit at this stage.
-**Decision:** One JSON document (`DATA_DIR/tmin.json`), atomic writes (`tmp`+rename), in-process serialized transactions, `SCHEMA_VERSION=4` with forward migrations.
-**Consequences:** All invariants (unique username, slot allocation) enforced in the same process with `store.tx` — race-free for a single instance. Documented limitation: no multi-instance; Postgres path is a planned milestone (schema sketch in PLAN.md).
+**Decision:** One JSON document (`DATA_DIR/tmin.json`), atomic writes (`tmp`+rename), in-process serialized transactions, `SCHEMA_VERSION=7` with forward migrations (plus `TminHub` DO SQLite `tmin_state` on Cloudflare Workers).
+**Consequences:** All invariants (unique username, slot allocation, collaborators, quotas) enforced in the same process/DO — race-free for a single instance. Multi-instance Postgres + pub/sub remains planned in `PLAN.md` (Milestone H).
 
 ## ADR-3: scrypt instead of Argon2id
 **Context:** Brief recommends Argon2id; Argon2 requires native compilation (`argon2` npm) — breaks the tiny-install constraint and adds build risk.
@@ -16,9 +16,9 @@
 **Consequences:** Memory-hard, constant-time verify, zero deps. Argon2 migration is possible later: the versioned hash prefix allows dual-verify.
 
 ## ADR-4: Path-based permanent URLs (`/<username>[/slot]`), not subdomains
-**Context:** Subdomain routing needs wildcard DNS + wildcard TLS; path routing works with a plain server IP and one certificate.
-**Decision:** Segment-aware path router. Usernames are lowercase-unique and system prefixes are reserved; `a-` prefix reserved for anonymous tokens.
-**Consequences:** One cert covers everything; documented sub-path semantics (prefix stripped before forwarding). Custom domains are a planned addition, not retrofitted into this scheme.
+**Context:** Subdomain routing needs wildcard DNS + wildcard TLS (unavailable on Cloudflare Workers Free tier `*.workers.dev`); path routing works with a plain server IP, `*.workers.dev`, and one certificate.
+**Decision:** Segment-aware path router (`/<username>`, `/<username>/<slot>`, `/<username>/<slug>`). Usernames are lowercase-unique and system prefixes are reserved; `a-` prefix reserved for anonymous tokens. **Custom domains are permanently excluded.**
+**Consequences:** One cert / `*.workers.dev` covers everything; browser-navigation context (`packages/shared/src/tunnelContext.ts`) canonicalizes tunnel roots, rewrites root-relative 3xx `Location` redirects, and routes same-origin Referer navigations like `tunnelUrl/admin` into the tunneled app (while `?tmin_console=1` or direct `/admin` opens the tmin Admin Console).
 
 ## ADR-5: Anonymous sessions keyed by DB row; resume token never extends expiry
 **Context:** Requirement: 1800s anonymous TTL, reconnect must not reset it, sweeper as fallback only.
@@ -51,3 +51,8 @@
 **Context:** Typing a password into the CLI is the worst option (shoulder-surfing, shells logging, no revocation story); pasting a token is fine but requires finding the dashboard first.
 **Decision:** `tmin login` defaults to a device flow: `POST /api/v1/auth/device/authorize` → short user code (dashless at rest, one-time binding) → the user approves at `/device` in a signed-in browser → the CLI polls `/api/v1/auth/device/token` every 5 s and stores a normal revocable API token (0600). `--token` and `--password` remain for scripted/offline cases.
 **Consequences:** The CLI never handles the password; every device login ends in the same audited, revocable token object; codes are hashed, single-use, 600 s TTL (`db.deviceAuths`, sweeper-pruned). Trade-off: needs a browser on any device (not the same machine) plus outbound poll — acceptable and standard.
+
+## ADR-12: Zero-dependency pure-JS QR SVG & shared pure modules for Workers parity
+**Context:** Cloudflare Workers (`apps/worker/src/`) and `packages/protocol/src/` cannot import `node:*` modules or add external npm packages (`ws`-only budget).
+**Decision:** Pure algorithms (TOTP Base32/HOTP, 24h time-series/latency analytics, tunnel browser-context resolution) live in `packages/shared/src/`, while dashboard QR code generation uses a self-contained pure-JS Reed-Solomon QR SVG encoder (`web/assets/qr.js`) with zero external dependencies.
+**Consequences:** Identical validation, analytics, TOTP, and browser-routing semantics across Node and Cloudflare Workers without inflating the ~3 MB package footprint.

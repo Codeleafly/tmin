@@ -37,6 +37,18 @@ export interface AppConfig {
   auditRetentionDays: number;
   anonCleanupIntervalMs: number;
   maintenanceMode: boolean;
+  requireApproval: boolean;
+  inspectorEnabled: boolean;
+  inspectorMaxEntries: number;
+  inspectorMaxBodyBytes: number;
+  webhookAllowPrivate: boolean;
+  tcpTunnelEnabled: boolean;
+  tcpPortMin: number;
+  tcpPortMax: number;
+  tcpMaxConnections: number;
+  http2Enabled: boolean;
+  tlsCertFile: string;
+  tlsKeyFile: string;
 }
 
 function env(name: string, fallback = ""): string {
@@ -84,10 +96,10 @@ export function loadConfig(): AppConfig {
     adminUsername: env("ADMIN_USERNAME", "admin"),
     adminPassword: env("ADMIN_PASSWORD", ""),
     adminEmail: env("ADMIN_EMAIL", "admin@example.com"),
-    anonymousTtlSeconds: num("ANONYMOUS_TUNNEL_TTL_SECONDS", 1800),
-    anonymousMaxPerIp: num("ANONYMOUS_MAX_PER_IP", 10),
-    anonymousAbuseBlockSeconds: num("ANONYMOUS_ABUSE_BLOCK_SECONDS", 600),
-    anonymousMaxBodyBytes: num("ANONYMOUS_MAX_BODY_BYTES", 1048576),
+    anonymousTtlSeconds: num("ANONYMOUS_TUNNEL_TTL_SECONDS", 600),
+    anonymousMaxPerIp: num("ANONYMOUS_MAX_PER_IP", 2),
+    anonymousAbuseBlockSeconds: num("ANONYMOUS_ABUSE_BLOCK_SECONDS", 900),
+    anonymousMaxBodyBytes: num("ANONYMOUS_MAX_BODY_BYTES", 524288),
     freeMaxConcurrentTunnels: num("FREE_MAX_CONCURRENT_TUNNELS", 3),
     freeUploadLimitBytes: num("FREE_UPLOAD_LIMIT_BYTES", 1073741824),
     freeDownloadLimitBytes: num("FREE_DOWNLOAD_LIMIT_BYTES", 1073741824),
@@ -107,12 +119,30 @@ export function loadConfig(): AppConfig {
     auditRetentionDays: num("AUDIT_RETENTION_DAYS", 90),
     anonCleanupIntervalMs: num("ANON_CLEANUP_INTERVAL_MS", 60000),
     maintenanceMode: env("MAINTENANCE_MODE", "false") === "true",
+    requireApproval: env("REQUIRE_APPROVAL", "true") !== "false",
+    inspectorEnabled: env("INSPECTOR_ENABLED", "true") !== "false",
+    inspectorMaxEntries: Math.max(50, Math.min(2000, num("INSPECTOR_MAX_ENTRIES", 500))),
+    inspectorMaxBodyBytes: Math.max(256, Math.min(65536, num("INSPECTOR_MAX_BODY_BYTES", 4096))),
+    webhookAllowPrivate: env("WEBHOOK_ALLOW_PRIVATE", nodeEnv === "production" ? "false" : "true") === "true",
+    tcpTunnelEnabled: env("TCP_TUNNEL_ENABLED", "true") !== "false",
+    tcpPortMin: num("TCP_PORT_MIN", 10000),
+    tcpPortMax: num("TCP_PORT_MAX", 10999),
+    tcpMaxConnections: Math.max(1, num("TCP_MAX_CONNECTIONS", 100)),
+    http2Enabled: env("HTTP2_ENABLED", "false") === "true",
+    tlsCertFile: env("TLS_CERT_FILE", "").trim(),
+    tlsKeyFile: env("TLS_KEY_FILE", "").trim(),
   };
   if (cfg.anonymousTtlSeconds <= 0 || cfg.anonymousTtlSeconds > 7200) {
     throw new Error("ANONYMOUS_TUNNEL_TTL_SECONDS must be 1..7200");
   }
   if (cfg.freeMaxConcurrentTunnels < 1 || cfg.freeMaxConcurrentTunnels > 10) {
     throw new Error("FREE_MAX_CONCURRENT_TUNNELS must be 1..10");
+  }
+  if (cfg.tcpPortMin < 0 || cfg.tcpPortMax > 65535 || cfg.tcpPortMin > cfg.tcpPortMax) {
+    throw new Error("TCP_PORT_MIN/TCP_PORT_MAX must be valid ports with min <= max");
+  }
+  if (cfg.http2Enabled && Boolean(cfg.tlsCertFile) !== Boolean(cfg.tlsKeyFile)) {
+    throw new Error("TLS_CERT_FILE and TLS_KEY_FILE must both be set when using TLS for HTTP/2");
   }
   return cfg;
 }

@@ -1,4 +1,4 @@
-/* Admin page logic: users, tunnels, anon sessions, quotas, audit, maintenance. */
+/* Admin page logic: pending approvals, users, tunnels, anon sessions, persisted quotas, audit, maintenance. */
 "use strict";
 
 (function () {
@@ -15,16 +15,53 @@
   let me = null;
 
   function badge(status) {
-    return status === "active"
-      ? '<span class="badge ok">active</span>'
-      : status === "suspended"
-        ? '<span class="badge err">suspended</span>'
-        : '<span class="badge muted">' + esc(status) + "</span>";
+    if (status === "active") return '<span class="badge ok">active</span>';
+    if (status === "pending") return '<span class="badge warn">pending</span>';
+    return status === "suspended"
+      ? '<span class="badge err">suspended</span>'
+      : '<span class="badge muted">' + esc(status) + "</span>";
   }
 
   function limitsText(u) {
     const f = (n) => (n < 0 ? "∞" : String(n));
     return '<span class="text-xs text-slate-500">tunnels ' + f(u.maxTunnels) + " · ↑ " + Tm.fmtBytes(u.uploadLimit) + " · ↓ " + Tm.fmtBytes(u.downloadLimit) + "</span>";
+  }
+
+  async function loadPending() {
+    const r = await Tm.api.get("/api/v1/admin/users?status=pending&limit=50");
+    const list = r.data || [];
+    document.getElementById("pendingBadge").textContent = String(r.total || list.length);
+    document.getElementById("pendingRows").innerHTML = list.length
+      ? list.map((u) =>
+          "<tr>" +
+          '<td><span class="code">' + esc(u.username) + "</span></td>" +
+          '<td class="text-xs text-slate-300">' + esc(u.email) + "</td>" +
+          '<td class="text-xs text-slate-400">' + esc(Tm.fmtAgo(u.createdAt)) + "</td>" +
+          '<td class="text-right whitespace-nowrap">' +
+          '<button class="btn-primary btn-sm" data-approve-user="' + esc(u.id) + '">Approve</button> ' +
+          '<button class="btn-danger" data-reject-user="' + esc(u.id) + '">Reject</button>' +
+          "</td></tr>"
+        ).join("")
+      : '<tr><td colspan="4" class="py-5 text-center text-slate-500">No pending user approvals.</td></tr>';
+    document.querySelectorAll("[data-approve-user]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        try {
+          await Tm.api.patch("/api/v1/admin/users/" + b.getAttribute("data-approve-user") + "/status", { status: "active" });
+          Tm.toast("User approved", "ok");
+          await Promise.all([loadPending(), loadUsers(), loadHealth()]);
+        } catch (e) { Tm.toast(e.message, "err"); }
+      })
+    );
+    document.querySelectorAll("[data-reject-user]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        if (!confirm("Reject and suspend this signup?")) return;
+        try {
+          await Tm.api.patch("/api/v1/admin/users/" + b.getAttribute("data-reject-user") + "/status", { status: "suspended" });
+          Tm.toast("Signup rejected", "ok");
+          await Promise.all([loadPending(), loadUsers(), loadHealth()]);
+        } catch (e) { Tm.toast(e.message, "err"); }
+      })
+    );
   }
 
   async function loadUsers() {
@@ -35,6 +72,8 @@
     document.getElementById("userRows").innerHTML = r.data.length
       ? r.data.map((u) => {
           const isSelf = me && u.id === me.id;
+          const nextSt = u.status === "active" ? "suspended" : "active";
+          const stLabel = u.status === "pending" ? "Approve" : u.status === "active" ? "Suspend" : "Activate";
           return "<tr>" +
             '<td><span class="code">' + esc(u.username) + "</span>" + (isSelf ? ' <span class="badge muted">you</span>' : "") + "</td>" +
             '<td class="text-xs text-slate-400">' + esc(u.email) + "</td>" +
@@ -43,7 +82,7 @@
             "<td>" + limitsText(u) + "</td>" +
             '<td class="text-xs text-slate-400">' + esc(Tm.fmtDate(u.createdAt)) + "</td>" +
             '<td class="text-right whitespace-nowrap">' +
-            '<button class="btn-ghost btn-sm" data-ustatus="' + esc(u.id) + '" data-next="' + (u.status === "active" ? "suspended" : "active") + '">' + (u.status === "active" ? "Suspend" : "Activate") + "</button> " +
+            '<button class="btn-ghost btn-sm" data-ustatus="' + esc(u.id) + '" data-next="' + nextSt + '">' + stLabel + "</button> " +
             '<button class="btn-ghost btn-sm" data-urole="' + esc(u.id) + '" data-next="' + (u.role === "admin" ? "user" : "admin") + '">' + (u.role === "admin" ? "Demote" : "Promote") + "</button> " +
             '<button class="btn-ghost btn-sm" data-ulimits="' + esc(u.id) + '">Limits</button> ' +
             '<button class="btn-ghost btn-sm" data-urename="' + esc(u.id) + '">Rename</button> ' +
@@ -61,7 +100,7 @@
       try {
         await Tm.api.patch("/api/v1/admin/users/" + id + "/" + sub, body);
         Tm.toast(okMsg, "ok");
-        loadUsers();
+        await Promise.all([loadPending(), loadUsers(), loadHealth()]);
       } catch (e) {
         Tm.toast(e.message, "err");
       }
@@ -155,9 +194,9 @@
     const met = m.metrics;
     document.getElementById("kpis").innerHTML =
       '<div class="card p-5"><div class="text-2xl font-bold text-white">' + met.liveTunnels + '</div><div class="mt-1 text-xs text-slate-500">live tunnels</div></div>' +
-      '<div class="card p-5"><div class="text-2xl font-bold text-white">' + h.db.users + '</div><div class="mt-1 text-xs text-slate-500">registered users</div></div>' +
+      '<div class="card p-5"><div class="text-2xl font-bold text-white">' + h.db.users + ' <span class="text-sm font-normal text-amber-300">(' + (h.db.pendingUsers || 0) + ' pending)</span></div><div class="mt-1 text-xs text-slate-500">accounts</div></div>' +
       '<div class="card p-5"><div class="text-2xl font-bold text-white">' + met.activeAnon + '</div><div class="mt-1 text-xs text-slate-500">active anonymous sessions</div></div>' +
-      '<div class="card p-5"><div class="text-2xl font-bold text-white">' + esc(Tm.fmtUptime(met.uptimeSeconds)) + '</div><div class="mt-1 text-xs text-slate-500">uptime · avg ' + met.avgLatencyMs + 'ms · err ' + (met.errorRate * 100).toFixed(2) + '%</div></div>';
+      '<div class="card p-5"><div class="text-2xl font-bold text-white">' + met.avgLatencyMs + 'ms</div><div class="mt-1 text-xs text-slate-500">avg latency · err ' + (met.errorRate * 100).toFixed(2) + '%</div></div>';
     const maint = document.getElementById("maintState");
     maint.textContent = h.maintenanceMode ? "on" : "off";
     maint.className = "badge " + (h.maintenanceMode ? "warn" : "muted");
@@ -192,6 +231,7 @@
   }
 
   function refreshLive() {
+    loadPending().catch(() => {});
     loadTunnels().catch((e) => Tm.toast(e.message, "err"));
     loadAnon().catch(() => {});
     loadHealth().catch(() => {});
@@ -201,6 +241,10 @@
     me = await Tm.me();
     if (!me) {
       location.replace("/login?next=" + encodeURIComponent("/admin"));
+      return;
+    }
+    if (me.status === "pending") {
+      location.replace("/pending");
       return;
     }
     document.getElementById("navUser").textContent = me.username + " · admin";
@@ -214,11 +258,58 @@
       return;
     }
     document.getElementById("panel").classList.remove("hidden");
-    await Promise.all([loadUsers(), loadTunnels(), loadAnon(), loadHealth(), loadQuotas(), loadAudit()]);
+    await Promise.all([loadPending(), loadUsers(), loadTunnels(), loadAnon(), loadHealth(), loadQuotas(), loadAudit(), loadAnnouncement(), loadAdminAnalytics()]);
     setInterval(refreshLive, 15000);
   }
 
-  // Search & pagination
+  async function loadAdminAnalytics() {
+    try {
+      const r = await Tm.api.get("/api/v1/admin/analytics");
+      if (r && r.analytics && window.TmAnalytics) window.TmAnalytics.renderAnalytics("adminAnalyticsBox", r.analytics);
+    } catch (_) {}
+  }
+
+  async function loadAnnouncement() {
+    const r = await Tm.api.get("/api/v1/announcement");
+    const a = r && r.announcement;
+    document.getElementById("annText").value = a ? a.text : "";
+    document.getElementById("annLevel").value = a ? a.level : "info";
+  }
+
+  document.getElementById("approveAllBtn").addEventListener("click", async () => {
+    try {
+      const r = await Tm.api.post("/api/v1/admin/users/approve-all", {});
+      Tm.toast("Approved " + r.approvedCount + " pending user(s)", "ok");
+      await Promise.all([loadPending(), loadUsers(), loadHealth()]);
+    } catch (e) { Tm.toast(e.message, "err"); }
+  });
+
+  document.getElementById("annForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await Tm.api.post("/api/v1/admin/announcement", {
+        text: document.getElementById("annText").value.trim(),
+        level: document.getElementById("annLevel").value,
+      });
+      Tm.toast("Announcement updated", "ok");
+    } catch (err) { Tm.toast(err.message, "err"); }
+  });
+  document.getElementById("annClearBtn").addEventListener("click", async () => {
+    try {
+      await Tm.api.post("/api/v1/admin/announcement", { text: "" });
+      document.getElementById("annText").value = "";
+      Tm.toast("Announcement cleared", "ok");
+    } catch (err) { Tm.toast(err.message, "err"); }
+  });
+
+  function exportAudit(format) {
+    const q = new URLSearchParams({ format });
+    if (auditState.search) q.set("search", auditState.search);
+    location.href = "/api/v1/admin/audit-logs/export?" + q.toString();
+  }
+  document.getElementById("auditExportCsv").addEventListener("click", () => exportAudit("csv"));
+  document.getElementById("auditExportJson").addEventListener("click", () => exportAudit("json"));
+
   document.getElementById("userSearchForm").addEventListener("submit", (e) => {
     e.preventDefault();
     userState.search = document.getElementById("userSearch").value.trim();
@@ -244,7 +335,6 @@
     if (auditState.page * auditState.limit < auditState.total) { auditState.page++; loadAudit().catch((err) => Tm.toast(err.message, "err")); }
   });
 
-  // Quotas
   document.getElementById("quotaForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
@@ -255,14 +345,13 @@
         anonymousTtlSeconds: Number(document.getElementById("qTtl").value),
         usageWarnPercent: Number(document.getElementById("qWarn").value),
       });
-      Tm.toast("Quotas updated (runtime only)", "ok");
+      Tm.toast("Quotas saved persistently", "ok");
       loadQuotas();
     } catch (err) {
       Tm.toast(err.message, "err");
     }
   });
 
-  // Maintenance
   document.getElementById("maintToggle").addEventListener("click", async () => {
     const on = document.getElementById("maintState").textContent !== "on";
     if (on && !confirm("Enable maintenance mode? Public tunnel traffic will return 503.")) return;

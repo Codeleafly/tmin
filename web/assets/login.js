@@ -23,7 +23,7 @@
 
   // Already logged in? Skip the form.
   Tm.me().then((user) => {
-    if (user) location.replace(next);
+    if (user) location.replace(user.status === "pending" ? "/pending" : next);
   });
 
   form.addEventListener("submit", async (e) => {
@@ -37,10 +37,18 @@
     }
     btn.disabled = true;
     btn.textContent = "Signing in…";
+    const totpEl = document.getElementById("totpCode");
+    const totpCode = totpEl ? totpEl.value.trim() : "";
     try {
-      await Tm.api.post("/api/v1/auth/login", { login, password });
-      location.replace(next);
+      const payload = { login, password };
+      if (totpCode) payload.totpCode = totpCode;
+      const r = await Tm.api.post("/api/v1/auth/login", payload);
+      location.replace(r.user && r.user.status === "pending" ? "/pending" : next);
     } catch (err) {
+      if (err.code === "TOTP_REQUIRED") {
+        document.getElementById("totpWrap").classList.remove("hidden");
+        if (totpEl) totpEl.focus();
+      }
       showError(err.message || "Login failed.");
       btn.disabled = false;
       btn.textContent = "Log in";

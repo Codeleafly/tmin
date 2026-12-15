@@ -9,7 +9,7 @@ Legend: [x] done & verified · [~] partial · [ ] planned
 - [x] Monorepo (npm workspaces: apps/server, apps/cli, packages/protocol, packages/shared)
 - [x] Strict TS, single build to `dist/` (no per-package builds)
 - [x] Env-validated config (`packages/shared/src/config.ts`), fail-fast in production
-- [x] Durable store + versioned migrations (`SCHEMA_VERSION = 4`)
+- [x] Durable store + versioned migrations (`SCHEMA_VERSION = 7`)
 - [x] Structured logger, typed error codes, lint script, docs skeleton
 - Exit: `npm run build && npm test` green.
 
@@ -68,24 +68,27 @@ Legend: [x] done & verified · [~] partial · [ ] planned
 - [x] CI workflow (install → build → typecheck → lint → test)
 - Exit: `npm run smoke` boots the real binary and passes all surface checks.
 
-## Milestone H — Advanced (planned)
-- [ ] Per-route access policies (basic auth / bearer / IP allowlist / share tokens)
-- [ ] Custom domains with DNS verification + TLS automation
-- [ ] Request inspector (opt-in, redacted, retention-limited)
-- [ ] Webhook notifications, per-tunnel headers, idle timeouts toggle
+## Milestone H — Advanced & Wave 1/2
+- [x] Per-route access policies (basic auth / bearer / IP allowlist / share tokens) + IP denylist + brute-force cooldown
+- [x] Request inspector (opt-in, redacted, retention-limited, bookmarks, pinning, HAR 1.2 export, editable replay + diff)
+- [x] Webhook notifications (`HMAC-SHA256` signed, delivery logs + retry) & per-tunnel custom headers
+- [x] Persisted admin quota edits (`settings.quotas`) + Cloudflare Workers + DO SQLite deployment (`apps/worker`, `wrangler.toml`)
+- [x] Private registration approval gate (`/pending` + `/admin` approve/reject + bulk approve) + reduced anonymous limits
+- [x] Custom & random route slugs (`--slug`, `--random`), slots `1..10`, and `tunnelUrl/admin` browser-navigation context routing
+- [x] Route collaborators (`viewer`/`operator`/`admin`), real-time multi-room `/chat` (`tmin chat`) & SSE stream, global announcements, notifications
+- [x] Gateway resilience (circuit breaker, GET/HEAD micro-cache, health checks, rate limits, method/UA/geo/query filters) + 24h analytics
+- [x] 2FA/TOTP, granular token scopes + rotation, `tmin http2`, `tmin tcp` (Node server), `tmin multi`/`init`/`up`, `tmin serve`, `tmin update`, `tmin top`/`diff`/`share`/`whoami`/`logs -f`
 - [ ] Multi-instance mode (Postgres + Redis pub/sub to reach live tunnels)
-- [ ] TCP tunnels (separate protocol; explicit server-assigned ports)
-- [ ] Email delivery for verification/reset (currently dev-only reset token)
+- [ ] Email delivery for verification/reset (currently non-prod reset token + admin reset)
+
+*(Note: Custom domains are permanently excluded — `tmin` operates on path routing over `*.workers.dev` and self-hosted `PUBLIC_DOMAIN`.)*
 
 ## Current status
 
-All automated suites green: **69 tests / 22 suites**, `lint OK`, `smoke ALL CHECKS PASSED`.
+All automated suites green: **98 tests / 29 suites**, `lint OK`, `smoke ALL CHECKS PASSED`, and Cloudflare Worker live at `https://tmin.ziprecovery2024-dbc.workers.dev`.
 Unverified in this environment: real Let's Encrypt issuance, multi-instance mode (not implemented), Playwright browser tests (not present — the `web/` console is static REST clients, exercised via API tests, static-analysis checks and smoke).
 
 ## Next priorities (ordered)
 
-1. Persist admin quota edits (currently runtime-only) into `db.settings`.
-2. Per-route access policies (highest user value, security-sensitive).
-3. `/api/v1/admin/config/quotas` persistence + tests.
-4. Multi-instance design spike (Postgres + pub/sub) before any scaling claims.
-5. Request inspector with strict redaction + retention.
+1. Multi-instance design spike (Postgres + pub/sub) when horizontal Node scaling is needed.
+2. Optional outbound email provider adapter for password resets.

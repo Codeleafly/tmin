@@ -211,3 +211,97 @@ describe("restart recovery", () => {
     assert.equal(s.store.db.anonSessions.find((x) => x.id === "a1")!.status, "expired");
   });
 });
+
+describe("private approval, route policies, inspector, and persisted quotas", () => {
+  let s: TestServer;
+  let target: { port: number; close: () => Promise<void> };
+  before(async () => {
+    s = await boot();
+    target = await startTarget();
+  });
+  after(async () => {
+    await target.close();
+    await s.close();
+  });
+
+  it("holds new registrations in pending until admin approves", async () => {
+    const reg = await post(s.base, "/api/v1/auth/register", { username: "waiter", email: "w@x.com", password: "Password1!" });
+    assert.equal(reg.status, 201);
+    const u = (reg.json as { user: { id: string; status: string } }).user;
+    assert.equal(u.status, "pending");
+    const cookie = (reg.headers["set-cookie"] || "").split(";")[0];
+    assert.ok(cookie.includes("tmin_sid"), "pending user gets session cookie for /pending");
+    assert.equal((await http(s.base, "GET", "/api/v1/me", { cookie })).status, 200);
+    const tokBlocked = await post(s.base, "/api/v1/tokens", { name: "x" }, { cookie });
+    assert.equal(tokBlocked.status, 403);
+    assert.equal((tokBlocked.json as { error: { code: string } }).error.code, "ACCOUNT_PENDING");
+
+    // Admin approves
+    const adm = await post(s.base, "/api/v1/auth/login", { login: "admin", password: "Adminpass1!" });
+    const admCookie = (adm.headers["set-cookie"] || "").split(";")[0];
+    const appr = await http(s.base, "PATCH", `/api/v1/admin/users/${u.id}/status`, {
+      cookie: admCookie,
+      body: JSON.stringify({ status: "active" }),
+      headers: { "content-type": "application/json" },
+    });
+    assert.equal(appr.status, 200);
+    assert.equal((await post(s.base, "/api/v1/tokens", { name: "x" }, { cookie })).status, 201);
+  });
+
+  it("enforces route access policies and captures + replays inspector requests", async () => {
+    const { cookie } = await mkUser(s.base, "poluser");
+    const token = await mkToken(s.base, cookie);
+    const t = new TunnelClient(s.base, target.port, { token, slot: 1 });
+    await t.registered;
+    const routes = (await http(s.base, "GET", "/api/v1/me/routes", { cookie })).json as { routes: Array<{ id: string }> };
+    const routeId = routes.routes[0].id;
+
+    // Basic auth + inspector enabled
+    const pol = await http(s.base, "PATCH", `/api/v1/routes/${routeId}/policy`, {
+      cookie,
+      body: JSON.stringify({ mode: "basic", basicUser: "dev", secret: "s3cr3t", inspectorEnabled: true }),
+      headers: { "content-type": "application/json" },
+    });
+    assert.equal(pol.status, 200);
+    assert.equal((await http(s.base, "GET", "/poluser/echo")).status, 401);
+    const authHdr = "Basic " + Buffer.from("dev:s3cr3t").toString("base64");
+    const ok = await http(s.base, "GET", "/poluser/echo", { headers: { authorization: authHdr, "x-test": "hello" } });
+    assert.equal(ok.status, 200);
+
+    // Inspector captured redacted headers + replayable request
+    const insp = (await http(s.base, "GET", `/api/v1/inspector/requests?routeId=${routeId}`, { cookie })).json as {
+      requests: Array<{ id: string; reqHeaders: Record<string, string>; status: number }>;
+    };
+    assert.ok(insp.requests.length >= 1);
+    assert.equal(insp.requests[0].reqHeaders.authorization, "[redacted]");
+    const rep = await post(s.base, `/api/v1/inspector/requests/${insp.requests[0].id}/replay`, {}, { cookie });
+    assert.equal(rep.status, 200);
+    assert.equal((rep.json as { replayed: { status: number } }).replayed.status, 200);
+
+    // Share token policy
+    const shr = await post(s.base, `/api/v1/routes/${routeId}/share-tokens`, { name: "guest" }, { cookie });
+    assert.equal(shr.status, 201);
+    const shareSec = (shr.json as { secret: string }).secret;
+    await http(s.base, "PATCH", `/api/v1/routes/${routeId}/policy`, {
+      cookie,
+      body: JSON.stringify({ mode: "share_token" }),
+      headers: { "content-type": "application/json" },
+    });
+    assert.equal((await http(s.base, "GET", "/poluser/echo")).status, 403);
+    assert.equal((await http(s.base, "GET", `/poluser/echo?tmin_share=${encodeURIComponent(shareSec)}`)).status, 200);
+    t.close();
+  });
+
+  it("persists admin global quota edits into settings.quotas", async () => {
+    const adm = await post(s.base, "/api/v1/auth/login", { login: "admin", password: "Adminpass1!" });
+    const admCookie = (adm.headers["set-cookie"] || "").split(";")[0];
+    const upd = await http(s.base, "PATCH", "/api/v1/admin/config/quotas", {
+      cookie: admCookie,
+      body: JSON.stringify({ anonymousTtlSeconds: 420, usageWarnPercent: 75 }),
+      headers: { "content-type": "application/json" },
+    });
+    assert.equal(upd.status, 200);
+    assert.equal(s.store.db.settings.quotas?.anonymousTtlSeconds, 420);
+    assert.equal(s.store.db.settings.quotas?.usageWarnPercent, 75);
+  });
+});

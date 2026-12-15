@@ -1,16 +1,26 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createSecureServer, createServer as createH2Server, type Http2ServerRequest, type Http2ServerResponse, type ServerHttp2Session } from "node:http2";
+import { readFileSync } from "node:fs";
 import { WebSocketServer } from "ws";
-import { loadConfig, newRequestId } from "../../../packages/shared/src/index";
+import { loadConfig, newRequestId, extractSameOriginRefererPath, resolveTunnelPrefixFromPath, TUNNEL_CTX_COOKIE } from "../../../packages/shared/src/index";
 import { Store } from "./db/store";
 import { logger } from "./logger";
 import { bootstrapAdmin } from "./auth/users";
 import { handleTunnelSocket } from "./tunnels/handler";
+import { closeAllTcpTunnels } from "./tunnels/tcp";
 import { handlePublicRequest, handlePublicUpgrade, SYSTEM_PREFIXES } from "./gateway/router";
 import { handleAuth } from "./api/auth";
 import { handleApi } from "./api/resources";
 import { handleAdmin } from "./api/admin";
+import { handleInspector } from "./api/inspector";
+import { handleWebhooks } from "./api/webhooks";
+import { handleChat, handleChatUpgrade, closeAllChatClients } from "./api/chat";
+import { handleEvents, closeAllEvents } from "./api/events";
+import { handleCollaborators } from "./api/collaborators";
+import { handleAnalytics } from "./api/analytics";
+import { handleNotifications } from "./api/notifications";
 import { buildOpenApi } from "./api/openapi";
-import { sendJson, sendError, clientIp } from "./http";
+import { sendJson, sendError, clientIp, parseCookies } from "./http";
 import { servePage, serveAsset, pageFor } from "./web/static";
 import { handleDevice } from "./api/device";
 import { recoverAfterRestart, startSweeper } from "./sweeper";
@@ -26,6 +36,15 @@ export interface Started {
 export async function start(): Promise<Started> {
   const cfg = loadConfig();
   const store = await Store.open(cfg.dataDir, cfg.dataFile);
+  // Restore persisted admin quota overrides if present.
+  const q = store.db.settings.quotas;
+  if (q) {
+    if (typeof q.freeMaxConcurrentTunnels === "number") cfg.freeMaxConcurrentTunnels = q.freeMaxConcurrentTunnels;
+    if (typeof q.freeUploadLimitBytes === "number") cfg.freeUploadLimitBytes = q.freeUploadLimitBytes;
+    if (typeof q.freeDownloadLimitBytes === "number") cfg.freeDownloadLimitBytes = q.freeDownloadLimitBytes;
+    if (typeof q.anonymousTtlSeconds === "number") cfg.anonymousTtlSeconds = q.anonymousTtlSeconds;
+    if (typeof q.usageWarnPercent === "number") cfg.usageWarnPercent = q.usageWarnPercent;
+  }
   recoverAfterRestart(store);
   await bootstrapAdmin(store, cfg);
   // MAINTENANCE_MODE=true starts the server closed to public tunnel traffic
@@ -48,12 +67,12 @@ export async function start(): Promise<Started> {
     tunnelConnLimiter.sweep();
   }, 60_000).unref?.();
 
-  const server = createServer((req, res) => {
-    void handle(req, res).catch((e: unknown) => {
+  const onReq = (req: IncomingMessage | Http2ServerRequest, res: ServerResponse | Http2ServerResponse) => {
+    void handle(req as IncomingMessage, res as ServerResponse).catch((e: unknown) => {
       const code = ((e as { code?: string }).code ?? "INTERNAL_ERROR") as Parameters<typeof sendError>[1];
       if (!res.headersSent) {
         if (code === "INTERNAL_ERROR") logger.error("request failed", { err: String((e as Error).stack || e) });
-        sendError(res, code, code === "INTERNAL_ERROR" && cfg.nodeEnv === "production" ? "Internal error." : (e as Error).message);
+        sendError(res as ServerResponse, code, code === "INTERNAL_ERROR" && cfg.nodeEnv === "production" ? "Internal error." : (e as Error).message);
       } else {
         try {
           res.end();
@@ -62,10 +81,28 @@ export async function start(): Promise<Started> {
         }
       }
     });
-  });
+  };
 
-  const tunnelWss = new WebSocketServer({ noServer: true });
-  const publicWss = new WebSocketServer({ noServer: true });
+  const h2Sessions = new Set<ServerHttp2Session>();
+  const server = cfg.http2Enabled
+    ? (cfg.tlsCertFile && cfg.tlsKeyFile
+        ? createSecureServer({ cert: readFileSync(cfg.tlsCertFile), key: readFileSync(cfg.tlsKeyFile), allowHTTP1: true }, onReq)
+        : createH2Server(onReq))
+    : createServer(onReq);
+
+  if (cfg.http2Enabled) {
+    server.on("session", (sess: ServerHttp2Session) => {
+      h2Sessions.add(sess);
+      sess.once("close", () => h2Sessions.delete(sess));
+    });
+  } else {
+    (server as import("node:http").Server).requestTimeout = Math.max(cfg.requestTimeoutMs + 15_000, 45_000);
+    (server as import("node:http").Server).headersTimeout = 30_000;
+  }
+
+  const tunnelWss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
+  const publicWss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
+  const chatWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
   server.on("upgrade", (req, socket, head) => {
     const url = req.url || "/";
@@ -81,6 +118,12 @@ export async function start(): Promise<Started> {
       }
       tunnelWss.handleUpgrade(req, socket, head, (ws) => {
         handleTunnelSocket(ws, { store, cfg }, ip);
+      });
+      return;
+    }
+    if (pathname === "/api/v1/chat/ws") {
+      chatWss.handleUpgrade(req, socket, head, (ws) => {
+        handleChatUpgrade(ws, req as IncomingMessage, store);
       });
       return;
     }
@@ -129,7 +172,14 @@ export async function start(): Promise<Started> {
       }
       if (await handleAuth(req, res, store, cfg, pathname, requestId)) return;
       if (await handleDevice(req, res, store, cfg, pathname, requestId)) return;
+      if (await handleNotifications(req, res, store, pathname, query, requestId)) return;
+      if (await handleAnalytics(req, res, store, pathname, query, requestId)) return;
+      if (await handleCollaborators(req, res, store, cfg, pathname, requestId)) return;
       if (await handleApi(req, res, store, cfg, pathname, requestId)) return;
+      if (await handleInspector(req, res, store, cfg, pathname, query, requestId)) return;
+      if (await handleWebhooks(req, res, store, cfg, pathname, requestId)) return;
+      if (await handleChat(req, res, store, cfg, pathname, query, requestId)) return;
+      if (await handleEvents(req, res, store, pathname, query, requestId)) return;
       if (await handleAdmin(req, res, store, cfg, pathname, query, requestId)) return;
       if (method === "GET" && pathname === "/api/v1/openapi.json") {
         sendJson(res, 200, buildOpenApi(cfg.publicBaseUrl), requestId);
@@ -149,6 +199,20 @@ export async function start(): Promise<Started> {
       res.end(spec);
       return;
     }
+    // 3b. Tunnel-originated browser navigation/subresource fix (e.g. clicking /admin inside a tunneled app).
+    if (query.get("tmin_console") !== "1") {
+      const refPath = extractSameOriginRefererPath(req.headers.referer, req.headers.host);
+      if (refPath) {
+        const now = Date.now();
+        const activeAnon = store.db.anonSessions.filter((s) => s.status === "active" && s.expiresAt > now).map((s) => s.pathToken);
+        const tunPrefix = resolveTunnelPrefixFromPath(refPath, store.db.routes, activeAnon, SYSTEM_PREFIXES);
+        if (tunPrefix && pathname !== tunPrefix && !pathname.startsWith(tunPrefix + "/")) {
+          res.writeHead(307, { location: `${tunPrefix}${rawUrl}`, "cache-control": "no-store", "x-request-id": requestId });
+          res.end();
+          return;
+        }
+      }
+    }
     // 4. Web UI — static pages from web/ (Tailwind CDN + /assets JS, no build step).
     if (method === "GET") {
       const page = pathname.startsWith("/docs/") ? pageFor("/docs") : pageFor(pathname);
@@ -163,6 +227,20 @@ export async function start(): Promise<Started> {
     if (SYSTEM_PREFIXES.has(first)) {
       sendError(res, "NOT_FOUND", "Not found.", undefined, requestId);
       return;
+    }
+    // 5b. Tunnel context cookie fallback when Referer was omitted on sub-resources (e.g. /static/app.js).
+    const now = Date.now();
+    const activeAnon = store.db.anonSessions.filter((s) => s.status === "active" && s.expiresAt > now).map((s) => s.pathToken);
+    if (!resolveTunnelPrefixFromPath(pathname, store.db.routes, activeAnon, SYSTEM_PREFIXES)) {
+      const ctxVal = parseCookies(req)[TUNNEL_CTX_COOKIE];
+      if (ctxVal) {
+        const tunPrefix = resolveTunnelPrefixFromPath(ctxVal, store.db.routes, activeAnon, SYSTEM_PREFIXES);
+        if (tunPrefix && pathname !== tunPrefix && !pathname.startsWith(tunPrefix + "/")) {
+          res.writeHead(307, { location: `${tunPrefix}${rawUrl}`, "cache-control": "no-store", "x-request-id": requestId });
+          res.end();
+          return;
+        }
+      }
     }
     // 6. Public gateway (tunnel traffic) with its own rate budget.
     const ip = clientIp(req, cfg.trustProxy);
@@ -184,6 +262,16 @@ export async function start(): Promise<Started> {
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
+    closeAllTcpTunnels();
+    closeAllEvents();
+    closeAllChatClients();
+    for (const c of chatWss.clients) {
+      try {
+        c.terminate();
+      } catch {
+        undefined;
+      }
+    }
     for (const c of tunnelWss.clients) {
       try {
         c.terminate();
@@ -206,13 +294,21 @@ export async function start(): Promise<Started> {
         undefined;
       }
     }
-    server.closeAllConnections();
+    for (const sess of h2Sessions) {
+      try {
+        sess.destroy();
+      } catch {
+        undefined;
+      }
+    }
+    (server as { closeAllConnections?: () => void }).closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await store.close();
   };
 
   const shutdown = (sig: string) => {
     logger.info(`shutdown (${sig}): draining`, {});
+    closeAllTcpTunnels();
     server.close(() => {
       void (async () => {
         // Ask tunnels to drain, then force-close after the drain window.

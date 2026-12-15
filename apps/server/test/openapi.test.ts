@@ -54,12 +54,51 @@ describe("openapi sync", () => {
     });
     const tunnelId = "tun_spec";
     const sessId = ((await http(s.base, "GET", "/api/v1/sessions", { cookie })).json as { sessions: Array<{ id: string }> }).sessions[0].id;
+    const shr = await post(s.base, `/api/v1/routes/${routeId}/share-tokens`, { name: "spec-share" }, { cookie });
+    const shareTokenId = (shr.json as { shareToken: { id: string } }).shareToken.id;
+    s.store.db.inspector.push({
+      id: "insp_spec", at: now, requestId: "req_spec", tunnelId, routeId, userId: me.user.id,
+      method: "GET", path: "/echo", status: 200, ms: 5, clientIp: "127.0.0.1",
+      reqHeaders: {}, resHeaders: {}, reqPreview: "", resPreview: "ok", upBytes: 0, downBytes: 2, replayable: true,
+    });
+    const inspId = "insp_spec";
+    const wh = await post(s.base, "/api/v1/webhooks", { url: "https://example.com/hook" }, { cookie });
+    const webhookId = (wh.json as { webhook: { id: string } }).webhook.id;
+    s.store.db.bookmarks.push({
+      id: "bmk_spec", userId: me.user.id, routeId, name: "spec-bm", method: "GET", path: "/echo", headers: {}, body: "", createdAt: now,
+    });
+    const bmId = "bmk_spec";
+    s.store.db.webhookDeliveries.push({
+      id: "whd_spec", webhookId, userId: me.user.id, event: "webhook.test", payload: { ok: true }, status: 500, latencyMs: 12, error: "HTTP 500", at: now,
+    });
+    const delivId = "whd_spec";
+    const chatRes = await post(s.base, "/api/v1/chat/messages", { room: "general", text: "spec" }, { cookie });
+    const chatMsgId = (chatRes.json as { message: { id: string } }).message.id;
 
     const fill = (p: string) =>
-      p.replace("/api/v1/tokens/{id}", `/api/v1/tokens/${tokenId}`)
+      p.replace("/api/v1/tokens/{id}/rotate", `/api/v1/tokens/${tokenId}/rotate`)
+        .replace("/api/v1/tokens/{id}", `/api/v1/tokens/${tokenId}`)
         .replace("/api/v1/tunnels/{id}/metrics", `/api/v1/tunnels/${tunnelId}/metrics`)
         .replace("/api/v1/tunnels/{id}", `/api/v1/tunnels/${tunnelId}`)
+        .replace(`/api/v1/routes/{id}/share-tokens/{tokenId}`, `/api/v1/routes/${routeId}/share-tokens/${shareTokenId}`)
+        .replace("/api/v1/routes/{id}/share-tokens", `/api/v1/routes/${routeId}/share-tokens`)
+        .replace("/api/v1/routes/{id}/collaborators/{userId}", `/api/v1/routes/${routeId}/collaborators/${admin.id}`)
+        .replace("/api/v1/routes/{id}/collaborators", `/api/v1/routes/${routeId}/collaborators`)
+        .replace("/api/v1/routes/{id}/circuit/reset", `/api/v1/routes/${routeId}/circuit/reset`)
+        .replace("/api/v1/routes/{id}/cache/purge", `/api/v1/routes/${routeId}/cache/purge`)
+        .replace("/api/v1/routes/{id}/health-check", `/api/v1/routes/${routeId}/health-check`)
+        .replace("/api/v1/routes/{id}/policy", `/api/v1/routes/${routeId}/policy`)
         .replace("/api/v1/routes/{id}", `/api/v1/routes/${routeId}`)
+        .replace("/api/v1/inspector/bookmarks/{id}", `/api/v1/inspector/bookmarks/${bmId}`)
+        .replace("/api/v1/inspector/requests/{id}/pin", `/api/v1/inspector/requests/${inspId}/pin`)
+        .replace("/api/v1/inspector/requests/{id}/replay", `/api/v1/inspector/requests/${inspId}/replay`)
+        .replace("/api/v1/inspector/requests/{id}", `/api/v1/inspector/requests/${inspId}`)
+        .replace("/api/v1/webhooks/{id}/deliveries/{deliveryId}/retry", `/api/v1/webhooks/${webhookId}/deliveries/${delivId}/retry`)
+        .replace("/api/v1/webhooks/{id}/deliveries", `/api/v1/webhooks/${webhookId}/deliveries`)
+        .replace("/api/v1/webhooks/{id}/test", `/api/v1/webhooks/${webhookId}/test`)
+        .replace("/api/v1/webhooks/{id}", `/api/v1/webhooks/${webhookId}`)
+        .replace("/api/v1/chat/messages/{id}", `/api/v1/chat/messages/${chatMsgId}`)
+        .replace("/api/v1/events/stream", "/api/v1/events/stream?once=1")
         .replace("/api/v1/sessions/{id}", `/api/v1/sessions/${sessId}`)
         .replace("/api/v1/admin/users/{id}/status", `/api/v1/admin/users/${admin.id}/status`)
         .replace("/api/v1/admin/users/{id}/limits", `/api/v1/admin/users/${admin.id}/limits`)
@@ -77,9 +116,24 @@ describe("openapi sync", () => {
       "POST /api/v1/auth/forgot-password": { email: "specuser@example.com" },
       "POST /api/v1/auth/reset-password": { token: "bogus", newPassword: "Password1!" },
       "POST /api/v1/auth/change-password": { currentPassword: "x", newPassword: "Password1!" },
+      "POST /api/v1/auth/totp/setup": {},
+      "POST /api/v1/auth/totp/verify": { code: "000000" },
+      "POST /api/v1/auth/totp/disable": { code: "000000" },
+      "PATCH /api/v1/me": { email: "specuser@example.com" },
       "POST /api/v1/tokens": { name: "x" },
+      "POST /api/v1/tokens/{id}/rotate": {},
       "POST /api/v1/tunnels": { slot: 1 },
       "POST /api/v1/routes": { slot: 2 },
+      "PATCH /api/v1/routes/{id}/policy": { mode: "public" },
+      "POST /api/v1/routes/{id}/share-tokens": { name: "s2" },
+      "POST /api/v1/routes/{id}/collaborators": { username: "admin", role: "operator" },
+      "POST /api/v1/inspector/bookmarks": { name: "bm2", method: "GET", path: "/echo" },
+      "POST /api/v1/me/notifications/read": { all: true },
+      "POST /api/v1/inspector/requests/{id}/pin": { pinned: true },
+      "POST /api/v1/webhooks": { url: "https://example.com/hook2" },
+      "POST /api/v1/chat/messages": { room: "general", text: "hello" },
+      "POST /api/v1/admin/users/approve-all": {},
+      "POST /api/v1/admin/announcement": { text: "" },
       "PATCH /api/v1/admin/users/{id}/status": { status: "active" },
       "PATCH /api/v1/admin/users/{id}/limits": { maxTunnels: 3 },
       "PATCH /api/v1/admin/users/{id}/role": { role: "user" },

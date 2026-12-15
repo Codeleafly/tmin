@@ -5,6 +5,7 @@ import { sendJson, sendError, readJsonBody, clientIp } from "../http";
 import { resolveAuth, requireAdmin } from "../auth/context";
 import { publicUser } from "../auth/users";
 import { audit } from "../auth/audit";
+import { emitEvent } from "./events";
 import { allLive, liveById, unregisterLive, liveCount } from "../tunnels/registry";
 import { readUsage } from "../usage";
 
@@ -50,6 +51,24 @@ export async function handleAdmin(
     return true;
   }
 
+  // POST /api/v1/admin/users/approve-all
+  if (method === "POST" && path === "/api/v1/admin/users/approve-all") {
+    const now = Date.now();
+    const approved: ReturnType<typeof publicUser>[] = [];
+    await store.tx(() => {
+      for (const u of store.db.users) {
+        if (u.status === "pending") {
+          u.status = "active";
+          u.updatedAt = now;
+          approved.push(publicUser(u, cfg));
+        }
+      }
+    });
+    audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.user.approve-all", target: String(approved.length), result: "ok", ip });
+    sendJson(res, 200, { approvedCount: approved.length, users: approved }, requestId);
+    return true;
+  }
+
   const userMatch = path.match(/^\/api\/v1\/admin\/users\/([\w-]+)(\/[\w-]+)?$/);
   if (userMatch) {
     const id = userMatch[1];
@@ -71,19 +90,32 @@ export async function handleAdmin(
     // PATCH status
     if (method === "PATCH" && sub === "/status") {
       const st = isRecord(body) ? body.status : undefined;
-      if (st !== "active" && st !== "suspended") {
-        sendError(res, "BAD_REQUEST", "status must be active or suspended.", undefined, requestId);
+      if (st !== "active" && st !== "suspended" && st !== "pending") {
+        sendError(res, "BAD_REQUEST", "status must be active, pending, or suspended.", undefined, requestId);
         return true;
+      }
+      if (st !== "active") {
+        if (target.id === admin.id) {
+          sendError(res, "FORBIDDEN", "You cannot suspend or deactivate your own account.", undefined, requestId);
+          return true;
+        }
+        if (target.role === "admin" && target.status === "active") {
+          const activeAdmins = store.db.users.filter((u) => u.role === "admin" && u.status === "active");
+          if (activeAdmins.length <= 1) {
+            sendError(res, "FORBIDDEN", "Cannot suspend the last active administrator.", undefined, requestId);
+            return true;
+          }
+        }
       }
       await store.tx(() => {
         target.status = st;
         target.updatedAt = Date.now();
-        if (st === "suspended") {
-          // Suspended: kill live tunnels immediately.
+        if (st !== "active") {
+          // Non-active: kill live tunnels immediately.
           for (const t of allLive().filter((l) => l.userId === target.id)) {
             try {
-              t.ws.send(JSON.stringify({ type: "shutdown", reason: "Account suspended.", reconnectMs: 0 }));
-              t.ws.close(4403, "suspended");
+              t.ws.send(JSON.stringify({ type: "shutdown", reason: st === "pending" ? "Account pending approval." : "Account suspended.", reconnectMs: 0 }));
+              t.ws.close(4403, st);
             } catch {
               undefined;
             }
@@ -320,6 +352,42 @@ export async function handleAdmin(
     return true;
   }
 
+  // GET /api/v1/admin/audit-logs/export
+  if (method === "GET" && path === "/api/v1/admin/audit-logs/export") {
+    const q = (query.get("search") || "").toLowerCase();
+    const format = (query.get("format") || "json").toLowerCase();
+    let rows = [...store.db.audit].sort((a, b) => b.at - a.at);
+    if (q) rows = rows.filter((a) => `${a.action} ${a.actor} ${a.target} ${a.result}`.toLowerCase().includes(q));
+    rows = rows.slice(0, 5000);
+    if (format === "csv") {
+      const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const lines = ["at,actor,action,target,result,ip"];
+      for (const a of rows) {
+        lines.push([new Date(a.at).toISOString(), a.actor, a.action, a.target, a.result, a.ip].map(csvCell).join(","));
+      }
+      const csv = lines.join("\n") + "\n";
+      res.writeHead(200, {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": 'attachment; filename="tmin-audit.csv"',
+        "content-length": Buffer.byteLength(csv),
+        "x-request-id": requestId,
+        "cache-control": "no-store",
+      });
+      res.end(csv);
+      return true;
+    }
+    const jsonPayload = JSON.stringify({ exportedAt: new Date().toISOString(), total: rows.length, entries: rows }, null, 2);
+    res.writeHead(200, {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": 'attachment; filename="tmin-audit.json"',
+      "content-length": Buffer.byteLength(jsonPayload),
+      "x-request-id": requestId,
+      "cache-control": "no-store",
+    });
+    res.end(jsonPayload);
+    return true;
+  }
+
   // GET /api/v1/admin/audit-logs
   if (method === "GET" && path === "/api/v1/admin/audit-logs") {
     const q = (query.get("search") || "").toLowerCase();
@@ -368,6 +436,15 @@ export async function handleAdmin(
         sendError(res, "BAD_REQUEST", (e as Error).message, undefined, requestId);
         return true;
       }
+      await store.tx(() => {
+        store.db.settings.quotas = {
+          freeMaxConcurrentTunnels: cfg.freeMaxConcurrentTunnels,
+          freeUploadLimitBytes: cfg.freeUploadLimitBytes,
+          freeDownloadLimitBytes: cfg.freeDownloadLimitBytes,
+          anonymousTtlSeconds: cfg.anonymousTtlSeconds,
+          usageWarnPercent: cfg.usageWarnPercent,
+        };
+      });
       audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.config.quotas", target: "global", result: "ok", ip });
       sendJson(res, 200, {
         quotas: {
@@ -394,6 +471,22 @@ export async function handleAdmin(
     return true;
   }
 
+  // POST /api/v1/admin/announcement
+  if (method === "POST" && path === "/api/v1/admin/announcement") {
+    const body = (await readJsonBody(req, 4096)) as Record<string, unknown>;
+    const text = isRecord(body) && typeof body.text === "string" ? body.text.trim().slice(0, 500) : "";
+    const levelRaw = isRecord(body) && typeof body.level === "string" ? body.level : "info";
+    const level: "info" | "warn" | "critical" = levelRaw === "warn" || levelRaw === "critical" ? levelRaw : "info";
+    const next = text ? { text, level, updatedAt: Date.now(), updatedBy: admin.usernameLower } : null;
+    await store.tx(() => {
+      store.db.settings.announcement = next;
+    });
+    emitEvent("announcement.updated", { announcement: next }, null);
+    audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.announcement", target: next ? level : "cleared", result: "ok", ip });
+    sendJson(res, 200, { announcement: next }, requestId);
+    return true;
+  }
+
   // GET /api/v1/admin/health
   if (method === "GET" && path === "/api/v1/admin/health") {
     sendJson(res, 200, {
@@ -401,7 +494,12 @@ export async function handleAdmin(
         ok: true,
         uptimeSeconds: Math.floor(process.uptime()),
         liveTunnels: liveCount(),
-        db: { users: store.db.users.length, routes: store.db.routes.length, usageRows: store.db.usage.length },
+        db: {
+          users: store.db.users.length,
+          pendingUsers: store.db.users.filter((u) => u.status === "pending").length,
+          routes: store.db.routes.length,
+          usageRows: store.db.usage.length,
+        },
         maintenanceMode: store.db.settings.maintenanceMode,
       },
     }, requestId);

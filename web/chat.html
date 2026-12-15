@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Chat · tmin</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2334d399'/%3E%3Cpath d='M9 12h14M16 12v9' stroke='%23022c22' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = { theme: { extend: {
+  colors: { brand: { 300: "#6ee7b7", 400: "#34d399", 500: "#10b981", 600: "#059669" } },
+  fontFamily: { mono: ["ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "monospace"] },
+} } };
+</script>
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
+<script src="/assets/chat.js" defer></script>
+</head>
+<body class="min-h-screen bg-[#0b1116] text-slate-200 antialiased">
+
+<div class="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+  <div class="absolute -top-40 left-1/3 h-80 w-[40rem] rounded-full bg-brand-500/8 blur-3xl"></div>
+</div>
+
+<header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#0b1116]/85 backdrop-blur-xl">
+  <nav class="relative mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
+    <a href="/" class="flex items-center gap-2.5 font-semibold text-white">
+      <span class="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-400 to-cyan-400 text-slate-950">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 8h14M12 8v11"/></svg>
+      </span>
+      <span class="text-lg tracking-tight">tmin</span>
+    </a>
+    <div class="hidden items-center gap-2 text-sm text-slate-300 md:flex">
+      <a href="/dashboard" class="rounded-full px-3.5 py-1.5 hover:bg-white/[0.06] hover:text-white">Dashboard</a>
+      <a href="/chat" class="rounded-full bg-emerald-500/15 px-3.5 py-1.5 font-medium text-brand-300">Chat</a>
+      <a href="/admin" class="rounded-full px-3.5 py-1.5 hover:bg-white/[0.06] hover:text-white">Admin</a>
+      <a href="/docs" class="rounded-full px-3.5 py-1.5 hover:bg-white/[0.06] hover:text-white">Docs</a>
+    </div>
+    <div class="hidden items-center gap-3 md:flex">
+      <span id="navUser" class="text-sm text-slate-400"></span>
+      <button id="logoutBtn" class="btn-ghost btn-sm">Log out</button>
+    </div>
+    <button id="navBtn" class="rounded-full border border-white/15 p-2 text-slate-300 md:hidden" aria-label="Menu">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+  </nav>
+  <div id="navMenu" class="hidden border-t border-white/10 px-4 py-4 md:hidden">
+    <div class="flex flex-col gap-1 text-sm">
+      <span id="navUserMobile" class="px-3 pb-2 text-xs text-slate-500"></span>
+      <a href="/dashboard" class="rounded-2xl px-3 py-2.5 text-slate-300 hover:bg-white/5">Dashboard</a>
+      <a href="/chat" class="rounded-2xl bg-emerald-500/15 px-3 py-2.5 text-brand-300">Chat</a>
+      <a href="/admin" class="rounded-2xl px-3 py-2.5 text-slate-300 hover:bg-white/5">Admin</a>
+      <a href="/docs" class="rounded-2xl px-3 py-2.5 text-slate-300 hover:bg-white/5">Docs</a>
+      <button id="logoutBtnMobile" class="mt-1 rounded-2xl px-3 py-2.5 text-left text-rose-300 hover:bg-white/5">Log out</button>
+    </div>
+  </div>
+</header>
+
+<main class="relative mx-auto max-w-6xl px-4 py-8">
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-white sm:text-3xl">Collaboration Chat</h1>
+      <p class="mt-1 text-sm text-slate-400">Real-time multi-room chat for <span class="code">general</span> and per-route <span class="code">#route</span> channels (also via <span class="code">tmin chat</span>).</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <span id="wsState" class="badge muted">connecting…</span>
+    </div>
+  </div>
+
+  <div class="mt-6 grid gap-4 lg:grid-cols-[260px_1fr]">
+    <!-- Rooms + Online Presence -->
+    <aside class="space-y-4">
+      <div class="card p-4">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Rooms</h2>
+        <div id="roomList" class="mt-3 space-y-1"></div>
+        <form id="joinRoomForm" class="mt-3 flex gap-1.5">
+          <input id="customRoom" class="field !py-1.5 !text-xs" placeholder="#myroute">
+          <button type="submit" class="btn-ghost btn-sm shrink-0">Join</button>
+        </form>
+      </div>
+      <div class="card p-4">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Online in room</h2>
+        <div id="presenceList" class="mt-2.5 flex flex-wrap gap-1.5 text-xs text-slate-300"></div>
+      </div>
+    </aside>
+
+    <!-- Chat Feed -->
+    <section class="card flex h-[68vh] min-h-[420px] flex-col overflow-hidden">
+      <div class="flex items-center justify-between border-b border-white/10 px-5 py-3">
+        <div>
+          <span id="activeRoomTitle" class="font-semibold text-white">general</span>
+          <span class="ml-2 text-xs text-slate-500">live WebSocket + persisted history</span>
+        </div>
+        <button id="refreshChatBtn" type="button" class="btn-ghost btn-sm">Refresh</button>
+      </div>
+      <div id="chatFeed" class="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        <div class="py-8 text-center text-sm text-slate-500">Loading messages…</div>
+      </div>
+      <form id="chatForm" class="flex gap-2 border-t border-white/10 bg-[#0b1116]/60 p-3">
+        <input id="chatInput" class="field flex-1" placeholder="Send a message…" maxlength="1000" autocomplete="off" required>
+        <button id="chatSendBtn" type="submit" class="btn-primary shrink-0">Send</button>
+      </form>
+    </section>
+  </div>
+</main>
+</body>
+</html>

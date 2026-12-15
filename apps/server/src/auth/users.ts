@@ -7,6 +7,7 @@ export interface RegisterInput {
   username: string;
   email: string;
   password: string;
+  status?: "pending" | "active";
 }
 
 export async function registerUser(store: Store, input: RegisterInput): Promise<UserRow> {
@@ -43,7 +44,7 @@ export async function registerUser(store: Store, input: RegisterInput): Promise<
       email,
       passwordHash,
       role: "user",
-      status: "active",
+      status: input.status ?? "active",
       uploadLimit: 0,
       downloadLimit: 0,
       maxTunnels: 0,
@@ -104,6 +105,7 @@ export function publicUser(u: UserRow, cfg: AppConfig): Record<string, unknown> 
     uploadLimit: u.uploadLimit === 0 ? cfg.freeUploadLimitBytes : u.uploadLimit,
     downloadLimit: u.downloadLimit === 0 ? cfg.freeDownloadLimitBytes : u.downloadLimit,
     maxTunnels: u.maxTunnels === 0 ? cfg.freeMaxConcurrentTunnels : u.maxTunnels,
+    totpEnabled: !!u.totp?.enabled,
     createdAt: u.createdAt,
   };
 }

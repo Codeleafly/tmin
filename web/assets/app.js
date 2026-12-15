@@ -106,6 +106,10 @@ window.Tm = (function () {
       location.href = "/login?next=" + encodeURIComponent(next);
       return null;
     }
+    if (user.status === "pending" && location.pathname !== "/pending") {
+      location.replace("/pending");
+      return null;
+    }
     return user;
   }
 

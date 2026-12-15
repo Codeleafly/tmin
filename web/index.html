@@ -18,14 +18,14 @@ tailwind.config = {
 <link rel="stylesheet" href="/assets/app.css">
 <script src="/assets/app.js" defer></script>
 </head>
-<body class="min-h-screen bg-slate-950 text-slate-200 antialiased">
+<body class="min-h-screen bg-[#0b1116] text-slate-200 antialiased">
 
 <div class="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
   <div class="absolute -top-40 left-1/2 h-96 w-[52rem] -translate-x-1/2 rounded-full bg-brand-500/10 blur-3xl"></div>
   <div class="absolute top-1/3 -right-32 h-80 w-80 rounded-full bg-cyan-500/10 blur-3xl"></div>
 </div>
 
-<header class="sticky top-0 z-40 border-b border-white/10 bg-slate-950/80 backdrop-blur">
+<header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#0b1116]/85 backdrop-blur-xl">
   <nav class="relative mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
     <a href="/" class="flex items-center gap-2.5 font-semibold text-white">
       <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-brand-400 to-cyan-400 text-slate-950">
@@ -67,15 +67,15 @@ tailwind.config = {
   <section class="grid items-center gap-12 pt-16 pb-14 md:grid-cols-2 md:pt-24">
     <div class="fade-in">
       <div class="mb-5 inline-flex items-center gap-2 rounded-full border border-brand-400/30 bg-brand-400/10 px-3.5 py-1.5 text-xs font-medium text-brand-300">
-        <span class="dot on"></span> Self-hosted · single process · no database server
+        <span class="dot on"></span> Private self-hosted · Cloudflare Workers + Node · admin-approved
       </div>
       <h1 class="text-4xl font-bold leading-tight tracking-tight text-white sm:text-5xl">
         Your localhost,<br class="hidden sm:block"> on <span class="grad-text">your own server</span>.
       </h1>
       <p class="mt-5 max-w-lg text-base leading-relaxed text-slate-400">
-        tmin is a complete tunneling platform you host yourself — permanent
-        <span class="code">/username</span> URLs, anonymous short-lived links, bandwidth quotas,
-        dashboards and a documented REST API. One small Node process. No vendor in the middle.
+        tmin is a complete private tunneling platform you host yourself — permanent
+        <span class="code">/username</span> URLs (admin-approved), reduced-limit anonymous links, route access policies,
+        request inspector, webhooks, and a documented REST API.
       </p>
       <div class="mt-8 flex flex-wrap items-center gap-3">
         <a href="/register" class="btn-primary">Create your account</a>
@@ -120,7 +120,7 @@ tailwind.config = {
   <section class="grid grid-cols-2 gap-3 pb-16 md:grid-cols-4">
     <div class="card p-5">
       <div class="text-2xl font-bold text-white">{{anonTtlMinutes}} min</div>
-      <div class="mt-1 text-xs text-slate-500">anonymous session TTL, server-enforced</div>
+      <div class="mt-1 text-xs text-slate-500">anonymous session TTL (2/IP, 512 KB cap)</div>
     </div>
     <div class="card p-5">
       <div class="text-2xl font-bold text-white">3 slots</div>

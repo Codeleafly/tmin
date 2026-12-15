@@ -8,6 +8,7 @@ export interface CliConfig {
   tokenPrefix: string | null;
   username: string | null;
   anonResume: Record<string, string>; // "anon:<server>" -> resumeToken
+  defaults?: Record<string, string>;
 }
 
 const DIR = path.join(os.homedir(), ".tmin");
@@ -15,7 +16,7 @@ const FILE = path.join(DIR, "config.json");
 const RUNTIME = path.join(DIR, "tunnels.json");
 
 export function defaultServer(): string {
-  return process.env.TMIN_SERVER || "http://localhost:8080";
+  return process.env.TMIN_SERVER || "https://tmin.ziprecovery2024-dbc.workers.dev";
 }
 
 export async function loadConfig(): Promise<CliConfig> {
@@ -28,6 +29,7 @@ export async function loadConfig(): Promise<CliConfig> {
       tokenPrefix: c.tokenPrefix || null,
       username: c.username || null,
       anonResume: c.anonResume || {},
+      defaults: c.defaults || {},
     };
   } catch {
     return {
@@ -36,6 +38,7 @@ export async function loadConfig(): Promise<CliConfig> {
       tokenPrefix: null,
       username: null,
       anonResume: {},
+      defaults: {},
     };
   }
 }
@@ -44,8 +47,9 @@ export async function saveConfig(c: CliConfig): Promise<void> {
   await fs.mkdir(DIR, { recursive: true, mode: 0o700 });
   // Never persist an env-provided token to disk.
   const toSave: CliConfig = { ...c, token: process.env.TMIN_TOKEN ? null : c.token };
-  await fs.writeFile(FILE + ".tmp", JSON.stringify(toSave, null, 2), { mode: 0o600 });
-  await fs.rename(FILE + ".tmp", FILE);
+  const tmp = `${FILE}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(toSave, null, 2), { mode: 0o600 });
+  await fs.rename(tmp, FILE);
   try {
     await fs.chmod(FILE, 0o600);
   } catch {
@@ -79,18 +83,31 @@ export async function readRuntime(): Promise<RuntimeTunnel[]> {
   }
 }
 
+let runtimeChain: Promise<void> = Promise.resolve();
+
+function withRuntimeLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = runtimeChain.then(fn, fn);
+  runtimeChain = next.then(() => undefined, () => undefined);
+  return next;
+}
+
 async function writeRuntime(list: RuntimeTunnel[]): Promise<void> {
   await fs.mkdir(DIR, { recursive: true });
-  await fs.writeFile(RUNTIME + ".tmp", JSON.stringify(list, null, 2));
-  await fs.rename(RUNTIME + ".tmp", RUNTIME);
+  const tmp = `${RUNTIME}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(list, null, 2));
+  await fs.rename(tmp, RUNTIME);
 }
 
-export async function addRuntime(t: RuntimeTunnel): Promise<void> {
-  const list = (await readRuntime()).filter((x) => x.tunnelId !== t.tunnelId);
-  list.push(t);
-  await writeRuntime(list);
+export function addRuntime(t: RuntimeTunnel): Promise<void> {
+  return withRuntimeLock(async () => {
+    const list = (await readRuntime()).filter((x) => x.tunnelId !== t.tunnelId);
+    list.push(t);
+    await writeRuntime(list);
+  });
 }
 
-export async function removeRuntime(tunnelId: string): Promise<void> {
-  await writeRuntime((await readRuntime()).filter((x) => x.tunnelId !== tunnelId));
+export function removeRuntime(tunnelId: string): Promise<void> {
+  return withRuntimeLock(async () => {
+    await writeRuntime((await readRuntime()).filter((x) => x.tunnelId !== tunnelId));
+  });
 }

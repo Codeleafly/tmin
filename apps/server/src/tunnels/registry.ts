@@ -23,6 +23,7 @@ export interface PendingRequest {
 export interface TunnelResponse {
   status: number;
   headers: Record<string, string>;
+  setCookies?: string[];
   chunks: Buffer[];
 }
 
@@ -44,6 +45,7 @@ export interface LiveTunnel {
   inFlight: number;
   upBytes: number;
   downBytes: number;
+  onClose?: () => void;
 }
 
 interface Indexes {
@@ -64,6 +66,11 @@ export function unregisterLive(id: string): LiveTunnel | undefined {
   if (!t) return undefined;
   idx.byId.delete(id);
   if (idx.byRoute.get(t.routePath) === t) idx.byRoute.delete(t.routePath);
+  try {
+    t.onClose?.();
+  } catch {
+    undefined;
+  }
   // Fail all pending requests so gateway never hangs.
   for (const p of t.pending.values()) {
     clearTimeout(p.timer);
@@ -104,6 +111,11 @@ export function staleTunnels(cfg: AppConfig, now = Date.now()): LiveTunnel[] {
 /** For tests: reset registry. */
 export function __resetRegistry(): void {
   for (const t of idx.byId.values()) {
+    try {
+      t.onClose?.();
+    } catch {
+      undefined;
+    }
     for (const p of t.pending.values()) {
       clearTimeout(p.timer);
     }
