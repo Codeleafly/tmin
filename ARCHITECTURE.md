@@ -39,7 +39,7 @@ WebSocket: `/tunnel` = CLI control plane. Public WS upgrades on tunnel paths are
 
 ## Web console (`web/`)
 
-Static pages under `web/` (Tailwind CDN + plain JS, no build step) are served by `apps/server/src/web/static.ts`: `/` → `index.html`, plus `/login`, `/register`, `/dashboard`, `/admin`, `/device`, `/docs` and `/assets/*` (CSS/JS, cached 300 s). The gateway's 502 offline page is `web/offline.html` (not a route; rendered per request with `serveOffline()`), falling back to a JSON `ROUTE_OFFLINE` error if `web/` is missing. `TMIN_WEB_DIR` overrides the location (default: the repo `web/` next to `dist/`). HTML is rendered with `{{baseUrl}}`, `{{anonTtlSeconds}}`, `{{anonTtlMinutes}}`, `{{version}}` placeholders (plus `{{routePath}}` for the offline page, HTML-escaped) and sent with `PAGE_CSP` (allows the Tailwind CDN; no inline event handlers). Pages are pure REST API clients — all authorization stays server-side, and no HTML is generated inside `apps/server`.
+Static pages under `web/` (Tailwind CDN + plain JS, no build step) are served by `apps/server/src/web/static.ts` (and Cloudflare `[assets]` in `apps/worker/src/index.ts`): `/` → `index.html`, plus `/login`, `/register`, `/pending`, `/dashboard`, `/chat`, `/admin`, `/device`, `/docs` and `/assets/*` (CSS/JS, cached 300 s). The gateway's 502 offline page is `web/offline.html` (not a route; rendered per request with `serveOffline()`), falling back to a JSON `ROUTE_OFFLINE` error if `web/` is missing. `TMIN_WEB_DIR` overrides the location (default: the repo `web/` next to `dist/`). HTML is rendered with `{{baseUrl}}`, `{{anonTtlSeconds}}`, `{{anonTtlMinutes}}`, `{{version}}` placeholders (plus `{{routePath}}` and `{{offlineTitle}}` for the offline page, HTML-escaped) and sent with `PAGE_CSP` (allows the Tailwind CDN; no inline event handlers). Pages are pure REST API clients — all authorization stays server-side, and no HTML is generated inside `apps/server`.
 
 Device login (`tmin login`): the CLI calls `/api/v1/auth/device/authorize` (receives `device_code` + a short user code) and prints the approval URL; the user signs in and approves at `/device`; the CLI polls `/api/v1/auth/device/token` every 5 s and receives a bearer token exactly once. Codes expire after 600 s and are stored hashed (`db.deviceAuths`).
 
@@ -54,13 +54,19 @@ Device login (`tmin login`): the CLI calls `/api/v1/auth/device/authorize` (rece
 | Byte usage | hot counters in `usage.ts`, flushed to `db.usage` (5s) | durable after flush |
 | Sessions / tokens | `db.sessions`, `db.tokens` (hashes only) | durable |
 | Audit, request logs | `db.audit`, `db.requestLogs` | durable, retention-pruned |
-| Admin global quota edits | running config | **not persisted** (documented limitation) |
+| Admin global quota edits | `db.settings.quotas` / DO SQLite | **persisted** across restarts |
+| Collaborators, inspector, bookmarks, webhooks, deliveries, notifications, chat, announcements | `db.routes`, `db.inspector`, `db.bookmarks`, `db.webhooks`, `db.webhookDeliveries`, `db.notifications`, `db.chatMessages`, `db.settings.announcement` | durable (DO SQLite on Cloudflare; JSON on Node) |
 
 A DB tunnel row saying `connected` is never trusted — `status: "stale"` is displayed when the socket is gone.
 
 ## Storage & migrations
 
-`db/store.ts`: schema v4, sequential migrations in `migrate()` (v1 normalize users, v2 per-user limits + token prefixes, v3 anon sessions + tunnel metadata, v4 device-authorization codes). Writes are atomic (`tmp` + rename). Transactions serialize via an in-process promise chain (`store.tx`) — this is what makes concurrent slot allocation safe.
+`db/store.ts`: `SCHEMA_VERSION = 7`, sequential migrations in `migrate()` (v1 normalize users, v2 per-user limits + token prefixes, v3 anon sessions + tunnel metadata, v4 device-authorization codes, v5 inspector/webhooks/persisted quotas, v6 chat/announcement/2FA/route controls, v7 bookmarks/webhook deliveries/notifications/collaborators/resilience). Writes are atomic (`tmp` + rename). Transactions serialize via an in-process promise chain (`store.tx`) — this is what makes concurrent slot allocation safe. On Cloudflare Workers, `apps/worker/src/db.ts` persists the same v7 state inside the single-threaded `TminHub` Durable Object's SQLite `tmin_state` table. Both runtimes run shared **automatic 7-day transient retention pruning** (`pruneTransientRetention` in `packages/shared/src/retention.ts`, invoked by Node `sweeper.ts` and Cloudflare Worker DO `alarm()` every 6h) to delete expired/stale logs, closed tunnels, expired anon sessions, revoked/expired tokens, notifications, chat history, deliveries, unpinned inspector entries, and old usage buckets while keeping active accounts, routes, active tokens, bookmarks, and pinned captures intact.
+
+**New runtime modules:**
+- Gateway: `apps/server/src/gateway/policy.ts`, `routeControls.ts`, `resilience.ts` (circuit breaker, LRU GET/HEAD micro-cache, filtering, query transforms), `wsUpgrade.ts`, and `packages/shared/src/tunnelContext.ts` (tunnel browser navigation/Referer/cookie routing).
+- APIs & auth: `apps/server/src/auth/totp.ts` (+ `packages/shared/src/totp.ts`), `api/collaborators.ts`, `api/analytics.ts` (+ `packages/shared/src/analytics.ts`), `api/notifications.ts`, `api/chat.ts`, `api/events.ts`, `api/routeSettings.ts`, `tunnels/tcp.ts`.
+- Worker parity: `apps/worker/src/index.ts`, `api-auth.ts`, `api-resources.ts`, `api-admin.ts`, `api-analytics.ts`, `api-chat.ts`, `tunnel.ts`, `policy.ts`, `resilience.ts`, `route-controls.ts`, `totp.ts`.
 
 **Restart behavior:** live sockets die; on boot, `recoverAfterRestart()` marks `connected` tunnel rows `closed` and stale anon sessions `expired`. Registered users simply reconnect (`tmin http …`) and re-assert the same route rows. Anonymous resume keys are process-local, so a resume after restart fails cleanly (`ANON_EXPIRED` path) while the session row remains correctly expired.
 
@@ -71,6 +77,6 @@ A DB tunnel row saying `connected` is never trusted — `status: "stale"` is dis
 
 Scale limits (per process): public gateway + control plane share one event loop; tune `MAX_CONCURRENT_PER_TUNNEL`, `MAX_BODY_BYTES`, `RATE_PUBLIC_PER_MIN` for your workload. Byte metering uses in-memory hot counters specifically to avoid per-chunk persistence writes.
 
-## Sub-path semantics
+## Sub-path semantics & browser navigation
 
-A tunnel at `/alice` receives `/alice/api/users` as `/api/users` at the local app (path prefix stripped). Full original URL is available via `x-request-id` correlation and request logs; absolute redirects returned by a local app are passed through unchanged (behave accordingly — use relative redirects in local apps).
+A tunnel at `/alice` (or `/alice/<slug>`) receives `/alice/api/users` as `/api/users` at the local app (path prefix stripped). For browser navigations (`Accept: text/html` or `Sec-Fetch-Mode: navigate`), `packages/shared/src/tunnelContext.ts` canonicalizes bare tunnel roots (`/alice` → `/alice/`), sets an HttpOnly `tmin_tunnel_ctx` cookie, rewrites root-relative 3xx `Location` redirects, and redirects same-origin Referer navigations like `/admin` back to `/alice/admin` (bypass with `?tmin_console=1` or by visiting `/admin` directly).

@@ -1,10 +1,11 @@
-/** Background sweeper: anon expiry, stale tunnels, retention, usage flush, restart recovery. */
-import type { AppConfig } from "../../../packages/shared/src/index";
+/** Background sweeper: anon expiry, stale tunnels, 7-day retention, usage flush, restart recovery. */
+import { pruneTransientRetention, type AppConfig } from "../../../packages/shared/src/index";
 import type { Store } from "./db/store";
-import { allLive, unregisterLive, staleTunnels } from "./tunnels/registry";
+import { allLive, unregisterLive, staleTunnels, liveByRoute } from "./tunnels/registry";
 import { flushUsage } from "./usage";
 import { audit } from "./auth/audit";
 import { logger } from "./logger";
+import { runRouteHealthCheck } from "./api/collaborators";
 
 export function recoverAfterRestart(store: Store): void {
   const now = Date.now();
@@ -33,6 +34,7 @@ export function startSweeper(store: Store, cfg: AppConfig): NodeJS.Timeout {
   const tick = () => {
     try {
       sweepOnce(store, cfg);
+      void runScheduledHealthChecks(store, cfg).catch(() => undefined);
     } catch (e) {
       logger.warn("sweeper tick failed", { err: String(e) });
     }
@@ -98,31 +100,36 @@ export function sweepOnce(store: Store, cfg: AppConfig, now = Date.now()): { exp
     }
     staleClosed++;
   }
-  // 3. Retention pruning.
-  const reqCut = now - cfg.requestLogRetentionDays * 86400_000;
-  if (store.db.requestLogs.length > 0) {
-    store.db.requestLogs = store.db.requestLogs.filter((r) => r.at >= reqCut).slice(-2000);
-  }
-  const audCut = now - cfg.auditRetentionDays * 86400_000;
-  if (store.db.audit.length > 0) {
-    store.db.audit = store.db.audit.filter((a) => a.at >= audCut).slice(-5000);
-  }
-  // Device auth requests: keep for an hour after expiry (so polling gets DEVICE_CODE_EXPIRED).
-  if (store.db.deviceAuths.length > 0) {
-    const devCut = now - 3600_000;
-    store.db.deviceAuths = store.db.deviceAuths.filter((d) => d.expiresAt > devCut);
-  }
-  // Prune old sessions & used/expired password resets (keep 24h after expiry/revoke).
-  const authCut = now - 86400_000;
-  if (store.db.sessions.length > 0) {
-    store.db.sessions = store.db.sessions.filter((s) => s.expiresAt > authCut && (s.revokedAt === null || s.revokedAt > authCut));
-  }
-  if (store.db.resets.length > 0) {
-    store.db.resets = store.db.resets.filter((r) => r.expiresAt > authCut && (r.usedAt === null || r.usedAt > authCut));
-  }
-  if (expiredAnon || staleClosed) {
-    logger.info("sweeper", { expiredAnon, staleClosed });
+  // 3. Retention pruning (7-day automatic cleanup of expired/stale/transient records).
+  const pruned = pruneTransientRetention(store.db, {
+    now,
+    retentionDays: 7,
+    requestLogRetentionDays: cfg.requestLogRetentionDays,
+    auditRetentionDays: cfg.auditRetentionDays,
+    liveTunnelIds: new Set(allLive().map((t) => t.id)),
+  });
+  if (expiredAnon || staleClosed || pruned) {
+    if (expiredAnon || staleClosed) logger.info("sweeper", { expiredAnon, staleClosed });
     store.markDirty();
   }
   return { expiredAnon, staleClosed };
+}
+
+const healthInFlight = new Set<string>();
+
+export async function runScheduledHealthChecks(store: Store, cfg: AppConfig, now = Date.now()): Promise<void> {
+  for (const r of store.db.routes) {
+    if (!r.healthCheck?.enabled) continue;
+    const intervalMs = Math.max(10, r.healthCheck.intervalSec || 60) * 1000;
+    const last = r.healthState?.checkedAt ?? 0;
+    if (now - last < intervalMs) continue;
+    const routePath = r.slot === 1 ? `/${r.usernameLower}` : `/${r.usernameLower}/${r.slot}`;
+    if (!liveByRoute(routePath) || healthInFlight.has(r.id)) continue;
+    healthInFlight.add(r.id);
+    try {
+      await runRouteHealthCheck(store, cfg, r);
+    } finally {
+      healthInFlight.delete(r.id);
+    }
+  }
 }

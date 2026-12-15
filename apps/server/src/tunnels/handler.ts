@@ -22,6 +22,8 @@ import {
 import { allocateRoute } from "./routes";
 import { addUsage, snapshotFor, quotaBlockReason } from "../usage";
 import { emitWebhook } from "../api/webhooks";
+import { emitEvent } from "../api/events";
+import { handleRegisterTcp, handleTcpReply } from "./tcp";
 
 export interface TunnelDeps {
   store: Store;
@@ -92,7 +94,10 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
           meta.downBytes = t.downBytes;
         }
       }).catch(() => undefined);
-      if (t.userId) emitWebhook(store, t.userId, "tunnel.offline", { tunnelId: t.id, routePath: t.routePath });
+      if (t.userId) {
+        emitWebhook(store, t.userId, "tunnel.offline", { tunnelId: t.id, routePath: t.routePath });
+        emitEvent("tunnel.offline", { tunnelId: t.id, routePath: t.routePath }, t.userId);
+      }
       log.info("tunnel closed", { tunnelId: t.id, route: t.routePath });
     }
   });
@@ -126,6 +131,24 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
       case "register":
         await handleRegister(frame.slot, frame.localPort, frame.target);
         return;
+      case "register_tcp":
+        await handleRegisterTcp(
+          {
+            ws,
+            store,
+            cfg,
+            ip,
+            userId: state.userId,
+            anonSessionId: state.anonSessionId,
+            currentTunnel: state.tunnel,
+            setTunnel: (t) => {
+              state.tunnel = t;
+            },
+          },
+          frame.localPort,
+          frame.target,
+        );
+        return;
       case "heartbeat":
         if (state.tunnel) touchHeartbeat(state.tunnel);
         send(ws, { type: "heartbeat_ack", at: Date.now() });
@@ -140,6 +163,11 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
       case "ws_frame":
       case "ws_closed":
         handleWsReply(frame);
+        return;
+      case "tcp_opened":
+      case "tcp_data":
+      case "tcp_close":
+        if (state.tunnel) handleTcpReply(state.tunnel, store, cfg, frame);
         return;
       case "bye":
         ws.close(1000, "bye");
@@ -167,6 +195,12 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
       if (!tok || tok.revokedAt !== null || (tok.expiresAt !== null && tok.expiresAt <= Date.now())) {
         send(ws, { type: "error", code: "TOKEN_REVOKED", message: "Token invalid, expired or revoked.", fatal: true });
         ws.close(4401, "bad-token");
+        return;
+      }
+      const scopes = Array.isArray(tok.scopes) && tok.scopes.length > 0 ? tok.scopes : ["tunnel", "api"];
+      if (!scopes.includes("tunnel")) {
+        send(ws, { type: "error", code: "FORBIDDEN", message: "Token missing required \"tunnel\" scope.", fatal: true });
+        ws.close(4403, "missing-scope");
         return;
       }
       const user = store.db.users.find((u) => u.id === tok.userId);
@@ -353,11 +387,13 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
       });
       audit(store, { actorId: user.id, actor: user.usernameLower, action: "tunnel.create", target: tunnelId, result: "ok", ip });
       emitWebhook(store, user.id, "tunnel.online", { tunnelId, routePath, publicUrl: base + routePath, slot });
+      emitEvent("tunnel.online", { tunnelId, routePath, publicUrl: base + routePath, slot }, user.id);
       send(ws, {
         type: "registered",
         tunnelId,
         routePath,
         publicUrl: base + routePath,
+        ...(route.slug ? { aliasUrl: `${base}/${user.usernameLower}/${route.slug}` } : {}),
         slot,
         anonymous: false,
         expiresAt: null,
@@ -441,8 +477,8 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
     if (!p) return;
     touchHeartbeat(t);
     if (frame.type === "response_head") {
-      const chunks = p.resolve as unknown as { __head?: { status: number; headers: Record<string, string> } };
-      chunks.__head = { status: frame.status, headers: frame.headers };
+      const chunks = p.resolve as unknown as { __head?: { status: number; headers: Record<string, string>; setCookies?: string[] } };
+      chunks.__head = { status: frame.status, headers: frame.headers, setCookies: frame.setCookies };
       return;
     }
     if (frame.type === "response_chunk") {
@@ -455,10 +491,11 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
           failPending(t, p, "PAYLOAD_TOO_LARGE");
           return;
         }
-        const head = (p.resolve as unknown as { __head?: { status: number; headers: Record<string, string> } }).__head;
+        const head = (p.resolve as unknown as { __head?: { status: number; headers: Record<string, string>; setCookies?: string[] } }).__head;
         if (head) {
           resp.status = head.status;
           resp.headers = head.headers;
+          if (head.setCookies) resp.setCookies = head.setCookies;
         }
         resp.chunks.push(buf);
         (p as unknown as { __resp?: TunnelResponse }).__resp = resp;
@@ -470,12 +507,12 @@ export function handleTunnelSocket(ws: WebSocket, deps: TunnelDeps, ip: string):
     }
     if (frame.type === "response_end") {
       const stored = (p as unknown as { __resp?: TunnelResponse }).__resp;
-      const head = (p.resolve as unknown as { __head?: { status: number; headers: Record<string, string> } }).__head;
+      const head = (p.resolve as unknown as { __head?: { status: number; headers: Record<string, string>; setCookies?: string[] } }).__head;
       clearTimeout(p.timer);
       t.pending.delete(p.requestId);
       t.inFlight = Math.max(0, t.inFlight - 1);
       if (stored) p.resolve(stored);
-      else if (head) p.resolve({ status: head.status, headers: head.headers, chunks: [] });
+      else if (head) p.resolve({ status: head.status, headers: head.headers, setCookies: head.setCookies, chunks: [] });
       else p.resolve({ status: 502, headers: {}, chunks: [Buffer.from("Bad gateway: empty response")] });
       return;
     }
@@ -534,8 +571,11 @@ export async function dispatchToTunnel(
   body: Buffer,
   deps: { cfg: AppConfig },
   meta: { userId: string | null; anonSessionId: string | null; routeId: string },
+  opts?: { timeoutMs?: number; maxBodyBytes?: number },
 ): Promise<TunnelResponse> {
   const { cfg } = deps;
+  const effectiveMaxBody = opts?.maxBodyBytes && opts.maxBodyBytes > 0 ? Math.min(opts.maxBodyBytes, cfg.maxBodyBytes) : cfg.maxBodyBytes;
+  const effectiveTimeout = opts?.timeoutMs && opts.timeoutMs > 0 ? Math.min(opts.timeoutMs, cfg.requestTimeoutMs) : cfg.requestTimeoutMs;
   if (t.ws.readyState !== 1) throw Object.assign(new Error("Tunnel unavailable"), { code: "UPSTREAM_UNAVAILABLE" });
   // Authoritative anon expiry checked at admission AND enforced by sweeper mid-stream.
   if (t.expiresAt !== null && t.expiresAt <= Date.now()) {
@@ -544,14 +584,14 @@ export async function dispatchToTunnel(
   if (t.inFlight >= cfg.maxConcurrentPerTunnel) {
     throw Object.assign(new Error("Tunnel busy, try again."), { code: "RATE_LIMITED" });
   }
-  if (body.length > cfg.maxBodyBytes) throw Object.assign(new Error("Body too large."), { code: "PAYLOAD_TOO_LARGE" });
+  if (body.length > effectiveMaxBody) throw Object.assign(new Error("Body too large."), { code: "PAYLOAD_TOO_LARGE" });
 
   return new Promise<TunnelResponse>((resolve, reject) => {
     const timer = setTimeout(() => {
       t.pending.delete(head.requestId);
       t.inFlight = Math.max(0, t.inFlight - 1);
       reject(Object.assign(new Error("Upstream timed out."), { code: "GATEWAY_TIMEOUT" }));
-    }, cfg.requestTimeoutMs);
+    }, effectiveTimeout);
     timer.unref?.();
     const pending: PendingRequest = {
       requestId: head.requestId,

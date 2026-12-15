@@ -18,6 +18,7 @@ const PAGE_ROUTES: Record<string, string> = {
   "/docs": "docs.html",
   "/device": "device.html",
   "/pending": "pending.html",
+  "/chat": "chat.html",
 };
 
 const MIME: Record<string, string> = {
@@ -83,19 +84,22 @@ export function escapeHtml(s: string): string {
 }
 
 /** Render web/offline.html for a route path (escaped — the path is user-controlled). */
-export function renderOffline(html: string, cfg: AppConfig, routePath: string): string {
-  return renderTemplate(html, cfg).replaceAll("{{routePath}}", escapeHtml(routePath));
+export function renderOffline(html: string, cfg: AppConfig, routePath: string, offlineTitle?: string): string {
+  const title = offlineTitle && offlineTitle.trim() ? offlineTitle.trim() : "Route offline";
+  return renderTemplate(html, cfg)
+    .replaceAll("{{routePath}}", escapeHtml(routePath))
+    .replaceAll("{{offlineTitle}}", escapeHtml(title));
 }
 
 /**
  * Serve the 502 "route offline" page from web/offline.html. Falls back to a JSON
  * ROUTE_OFFLINE error when the web/ directory is unavailable (never inline HTML).
  */
-export function serveOffline(res: ServerResponse, cfg: AppConfig, routePath: string, requestId?: string): void {
+export function serveOffline(res: ServerResponse, cfg: AppConfig, routePath: string, requestId?: string, offlineTitle?: string): void {
   const dir = webDir();
   if (dir) {
     try {
-      const html = renderOffline(readFileSync(path.join(dir, "offline.html"), "utf8"), cfg, routePath);
+      const html = renderOffline(readFileSync(path.join(dir, "offline.html"), "utf8"), cfg, routePath, offlineTitle);
       if (requestId) res.setHeader("x-request-id", requestId);
       sendHtml(res, html, 502);
       return;
@@ -103,7 +107,7 @@ export function serveOffline(res: ServerResponse, cfg: AppConfig, routePath: str
       logger.warn("failed to serve offline page", { err: String(e) });
     }
   }
-  sendError(res, "ROUTE_OFFLINE", "Route has no live tunnel connected.", undefined, requestId);
+  sendError(res, "ROUTE_OFFLINE", offlineTitle || "Route has no live tunnel connected.", undefined, requestId);
 }
 
 export function servePage(res: ServerResponse, page: string, cfg: AppConfig): boolean {

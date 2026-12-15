@@ -258,9 +258,57 @@
       return;
     }
     document.getElementById("panel").classList.remove("hidden");
-    await Promise.all([loadPending(), loadUsers(), loadTunnels(), loadAnon(), loadHealth(), loadQuotas(), loadAudit()]);
+    await Promise.all([loadPending(), loadUsers(), loadTunnels(), loadAnon(), loadHealth(), loadQuotas(), loadAudit(), loadAnnouncement(), loadAdminAnalytics()]);
     setInterval(refreshLive, 15000);
   }
+
+  async function loadAdminAnalytics() {
+    try {
+      const r = await Tm.api.get("/api/v1/admin/analytics");
+      if (r && r.analytics && window.TmAnalytics) window.TmAnalytics.renderAnalytics("adminAnalyticsBox", r.analytics);
+    } catch (_) {}
+  }
+
+  async function loadAnnouncement() {
+    const r = await Tm.api.get("/api/v1/announcement");
+    const a = r && r.announcement;
+    document.getElementById("annText").value = a ? a.text : "";
+    document.getElementById("annLevel").value = a ? a.level : "info";
+  }
+
+  document.getElementById("approveAllBtn").addEventListener("click", async () => {
+    try {
+      const r = await Tm.api.post("/api/v1/admin/users/approve-all", {});
+      Tm.toast("Approved " + r.approvedCount + " pending user(s)", "ok");
+      await Promise.all([loadPending(), loadUsers(), loadHealth()]);
+    } catch (e) { Tm.toast(e.message, "err"); }
+  });
+
+  document.getElementById("annForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await Tm.api.post("/api/v1/admin/announcement", {
+        text: document.getElementById("annText").value.trim(),
+        level: document.getElementById("annLevel").value,
+      });
+      Tm.toast("Announcement updated", "ok");
+    } catch (err) { Tm.toast(err.message, "err"); }
+  });
+  document.getElementById("annClearBtn").addEventListener("click", async () => {
+    try {
+      await Tm.api.post("/api/v1/admin/announcement", { text: "" });
+      document.getElementById("annText").value = "";
+      Tm.toast("Announcement cleared", "ok");
+    } catch (err) { Tm.toast(err.message, "err"); }
+  });
+
+  function exportAudit(format) {
+    const q = new URLSearchParams({ format });
+    if (auditState.search) q.set("search", auditState.search);
+    location.href = "/api/v1/admin/audit-logs/export?" + q.toString();
+  }
+  document.getElementById("auditExportCsv").addEventListener("click", () => exportAudit("csv"));
+  document.getElementById("auditExportJson").addEventListener("click", () => exportAudit("json"));
 
   document.getElementById("userSearchForm").addEventListener("submit", (e) => {
     e.preventDefault();

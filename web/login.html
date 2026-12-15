@@ -55,6 +55,11 @@ tailwind.config = { theme: { extend: {
           </div>
         </div>
 
+        <div id="totpWrap" class="hidden">
+          <label class="label" for="totpCode">Two-factor authentication code</label>
+          <input id="totpCode" name="totpCode" class="field font-mono tracking-widest" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code">
+        </div>
+
         <div id="error" class="hidden rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-300"></div>
 
         <button id="submitBtn" type="submit" class="btn-primary w-full">Log in</button>

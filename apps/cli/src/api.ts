@@ -47,7 +47,7 @@ export function explain(e: ApiError): string {
     case "CONNECTION_FAILED":
       return e.message + "\nCheck `tmin config show` and `tmin doctor`.";
     case "TUNNEL_LIMIT_REACHED":
-      return "Free accounts can run a maximum of 3 active tunnels. Stop one with `tmin stop <id>` (see `tmin tunnels`).";
+      return "Tunnel limit reached. Stop one with `tmin stop <id>` (see `tmin tunnels`).";
     case "QUOTA_EXCEEDED_UPLOAD":
     case "QUOTA_EXCEEDED_DOWNLOAD":
       return "Daily bandwidth quota exhausted. See `tmin usage`. Resets at midnight UTC.";

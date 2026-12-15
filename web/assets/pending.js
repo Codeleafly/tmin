@@ -30,6 +30,15 @@
     refresh(true).catch((e) => Tm.toast(e.message, "err"));
   });
 
+  Tm.api.get("/api/v1/announcement").then((r) => {
+    const a = r && r.announcement;
+    const el = document.getElementById("annBanner");
+    if (!a || !a.text || !el) return;
+    const cls = a.level === "critical" ? "border-rose-500/40 bg-rose-500/10 text-rose-200" : a.level === "warn" ? "border-amber-500/40 bg-amber-500/10 text-amber-200" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200";
+    el.className = "mb-4 rounded-2xl border px-4 py-3 text-sm " + cls;
+    el.textContent = a.text;
+  }).catch(() => {});
+
   refresh(false);
   setInterval(() => { refresh(false).catch(() => {}); }, 8000);
 })();

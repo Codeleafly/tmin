@@ -4,6 +4,7 @@
  * keeping all invariants atomic inside the single-threaded Durable Object.
  */
 import type { CfDurableObjectStorage, WorkerConfig } from "./cf-types";
+import { pruneTransientRetention } from "../../../packages/shared/src/retention";
 import { hashPassword, newId } from "./crypto";
 
 export interface ShareTokenEntry {
@@ -29,6 +30,113 @@ export interface RouteCustomHeaders {
   response?: Record<string, string>;
 }
 
+export interface RouteCorsConfig {
+  enabled: boolean;
+  origins: string[];
+  methods: string[];
+  credentials: boolean;
+}
+
+export interface RouteMockResponse {
+  enabled: boolean;
+  status: number;
+  contentType: string;
+  body: string;
+}
+
+export interface RouteStats {
+  requestsCount: number;
+  errorCount: number;
+  upBytes: number;
+  downBytes: number;
+}
+
+export interface RouteCollaborator {
+  userId: string;
+  username: string;
+  role: "viewer" | "operator" | "admin";
+  addedAt: number;
+}
+
+export interface RouteCircuitBreakerConfig {
+  enabled: boolean;
+  failureThreshold: number;
+  cooldownSec: number;
+}
+
+export interface RouteHealthCheckConfig {
+  enabled: boolean;
+  path: string;
+  expectedStatus: number;
+  intervalSec: number;
+}
+
+export interface RouteHealthState {
+  status: "up" | "down" | "unknown";
+  lastStatus: number | null;
+  latencyMs: number | null;
+  checkedAt: number | null;
+}
+
+export interface InspectorBookmarkRow {
+  id: string;
+  userId: string;
+  routeId: string;
+  name: string;
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: string;
+  createdAt: number;
+  sourceInspectorId?: string;
+}
+
+export interface WebhookDeliveryRow {
+  id: string;
+  webhookId: string;
+  userId: string;
+  event: string;
+  payload: Record<string, unknown>;
+  status: number;
+  latencyMs: number;
+  error: string | null;
+  at: number;
+}
+
+export interface NotificationRow {
+  id: string;
+  userId: string;
+  type: string;
+  title: string;
+  message: string;
+  read: boolean;
+  createdAt: number;
+  meta?: Record<string, unknown>;
+}
+
+export interface UserTotpConfig {
+  secret: string;
+  enabled: boolean;
+  createdAt: number;
+}
+
+export interface ChatMessageRow {
+  id: string;
+  room: string;
+  userId: string;
+  username: string;
+  role: "admin" | "user";
+  text: string;
+  at: number;
+}
+
+export interface AnnouncementConfig {
+  text: string;
+  level: "info" | "warn" | "critical";
+  updatedAt: number;
+  updatedBy: string;
+}
+
 export interface UserRow {
   id: string;
   username: string;
@@ -42,6 +150,7 @@ export interface UserRow {
   maxTunnels: number;
   createdAt: number;
   updatedAt: number;
+  totp?: UserTotpConfig;
 }
 
 export interface SessionRow {
@@ -73,10 +182,34 @@ export interface RouteRow {
   userId: string;
   usernameLower: string;
   slot: number;
+  slug?: string | null;
   createdAt: number;
   policy?: RoutePolicy;
   customHeaders?: RouteCustomHeaders;
   inspectorEnabled?: boolean;
+  paused?: boolean;
+  offlineMessage?: string;
+  rateLimitPerMin?: number;
+  denylist?: string[];
+  cors?: RouteCorsConfig;
+  mockResponse?: RouteMockResponse;
+  rewritePrefix?: string;
+  removeHeaders?: string[];
+  stats?: RouteStats;
+  collaborators?: RouteCollaborator[];
+  maxBodyBytes?: number;
+  timeoutMs?: number;
+  allowedMethods?: string[];
+  blockedUserAgents?: string[];
+  allowedCountries?: string[];
+  addQuery?: Record<string, string>;
+  stripQuery?: string[];
+  redactHeaders?: string[];
+  offlineTitle?: string;
+  circuitBreaker?: RouteCircuitBreakerConfig;
+  cacheTtlSeconds?: number;
+  healthCheck?: RouteHealthCheckConfig;
+  healthState?: RouteHealthState;
 }
 
 export interface AnonSessionRow {
@@ -165,6 +298,7 @@ export interface InspectorEntryRow {
   upBytes: number;
   downBytes: number;
   replayable: boolean;
+  pinned?: boolean;
 }
 
 export interface WebhookRow {
@@ -218,13 +352,17 @@ export interface WorkerDbShape {
   tunnels: TunnelMetaRow[];
   deviceAuths: DeviceAuthRow[];
   inspector: InspectorEntryRow[];
+  bookmarks: InspectorBookmarkRow[];
   webhooks: WebhookRow[];
-  settings: { maintenanceMode: boolean; quotas?: PersistedQuotas };
+  webhookDeliveries: WebhookDeliveryRow[];
+  notifications: NotificationRow[];
+  chatMessages: ChatMessageRow[];
+  settings: { maintenanceMode: boolean; quotas?: PersistedQuotas; announcement?: AnnouncementConfig | null };
 }
 
 function emptyWorkerDb(): WorkerDbShape {
   return {
-    schemaVersion: 5,
+    schemaVersion: 7,
     users: [],
     sessions: [],
     tokens: [],
@@ -237,8 +375,12 @@ function emptyWorkerDb(): WorkerDbShape {
     tunnels: [],
     deviceAuths: [],
     inspector: [],
+    bookmarks: [],
     webhooks: [],
-    settings: { maintenanceMode: false },
+    webhookDeliveries: [],
+    notifications: [],
+    chatMessages: [],
+    settings: { maintenanceMode: false, announcement: null },
   };
 }
 
@@ -253,8 +395,14 @@ export class WorkerStore {
     if (rows.length > 0) {
       this.db = JSON.parse(rows[0].v) as WorkerDbShape;
       if (!Array.isArray(this.db.inspector)) this.db.inspector = [];
+      if (!Array.isArray(this.db.bookmarks)) this.db.bookmarks = [];
       if (!Array.isArray(this.db.webhooks)) this.db.webhooks = [];
-      if (!this.db.settings) this.db.settings = { maintenanceMode: false };
+      if (!Array.isArray(this.db.webhookDeliveries)) this.db.webhookDeliveries = [];
+      if (!Array.isArray(this.db.notifications)) this.db.notifications = [];
+      if (!Array.isArray(this.db.chatMessages)) this.db.chatMessages = [];
+      if (!this.db.settings) this.db.settings = { maintenanceMode: false, announcement: null };
+      if (this.db.settings.announcement === undefined) this.db.settings.announcement = null;
+      this.db.schemaVersion = 7;
     } else {
       this.db = emptyWorkerDb();
       this.flush();
@@ -297,5 +445,15 @@ export class WorkerStore {
     if (typeof q.freeDownloadLimitBytes === "number") cfg.freeDownloadLimitBytes = q.freeDownloadLimitBytes;
     if (typeof q.anonymousTtlSeconds === "number") cfg.anonymousTtlSeconds = q.anonymousTtlSeconds;
     if (typeof q.usageWarnPercent === "number") cfg.usageWarnPercent = q.usageWarnPercent;
+  }
+
+  pruneRetention(now = Date.now(), liveTunnelIds?: Set<string>): boolean {
+    return pruneTransientRetention(this.db, {
+      now,
+      retentionDays: 7,
+      requestLogRetentionDays: 7,
+      auditRetentionDays: 7,
+      liveTunnelIds,
+    });
   }
 }

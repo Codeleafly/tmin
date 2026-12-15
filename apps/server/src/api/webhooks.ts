@@ -4,16 +4,20 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHmac, randomBytes } from "node:crypto";
 import { isRecord, newId, str, type AppConfig } from "../../../../packages/shared/src/index";
-import type { Store, WebhookRow } from "../db/store";
+import type { Store, WebhookRow, WebhookDeliveryRow } from "../db/store";
 import { sendJson, sendError, readJsonBody } from "../http";
-import { resolveAuth, requireActiveUser } from "../auth/context";
+import { resolveAuth, requireActiveUser, requireScope } from "../auth/context";
 import { logger } from "../logger";
 
 export const WEBHOOK_EVENTS = new Set([
   "tunnel.online",
   "tunnel.offline",
   "quota.exceeded",
+  "quota.warning",
   "route.policy_denied",
+  "route.updated",
+  "circuit.opened",
+  "health.down",
   "webhook.test",
 ]);
 
@@ -42,8 +46,50 @@ export function validateWebhookUrl(raw: string, allowPrivate: boolean): { ok: tr
   return { ok: true, url: u.toString() };
 }
 
-async function deliver(store: Store, hook: WebhookRow, event: string, payload: Record<string, unknown>): Promise<number> {
-  const body = JSON.stringify({ event, at: Date.now(), data: payload });
+function recordDelivery(
+  store: Store,
+  hook: WebhookRow,
+  event: string,
+  payload: Record<string, unknown>,
+  status: number,
+  latencyMs: number,
+  error: string | null,
+): WebhookDeliveryRow {
+  const row: WebhookDeliveryRow = {
+    id: newId("whd"),
+    webhookId: hook.id,
+    userId: hook.userId,
+    event,
+    payload,
+    status,
+    latencyMs,
+    error,
+    at: Date.now(),
+  };
+  store.db.webhookDeliveries.push(row);
+  // Keep up to 20 entries per webhook and 500 globally.
+  const perHook = store.db.webhookDeliveries.filter((d) => d.webhookId === hook.id);
+  if (perHook.length > 20) {
+    const dropIds = new Set(perHook.slice(0, perHook.length - 20).map((d) => d.id));
+    store.db.webhookDeliveries = store.db.webhookDeliveries.filter((d) => !dropIds.has(d.id));
+  }
+  if (store.db.webhookDeliveries.length > 500) {
+    store.db.webhookDeliveries.splice(0, store.db.webhookDeliveries.length - 500);
+  }
+  hook.lastDeliveryAt = row.at;
+  hook.lastStatus = status;
+  store.markDirty();
+  return row;
+}
+
+async function deliver(
+  store: Store,
+  hook: WebhookRow,
+  event: string,
+  payload: Record<string, unknown>,
+): Promise<{ status: number; delivery: WebhookDeliveryRow }> {
+  const started = Date.now();
+  const body = JSON.stringify({ event, at: started, data: payload });
   const sig = createHmac("sha256", hook.secret).update(body).digest("hex");
   try {
     const ctrl = new AbortController();
@@ -60,16 +106,13 @@ async function deliver(store: Store, hook: WebhookRow, event: string, payload: R
       signal: ctrl.signal,
     });
     clearTimeout(t);
-    hook.lastDeliveryAt = Date.now();
-    hook.lastStatus = res.status;
-    store.markDirty();
-    return res.status;
+    const errText = res.status >= 400 ? `HTTP ${res.status}` : null;
+    const delivery = recordDelivery(store, hook, event, payload, res.status, Date.now() - started, errText);
+    return { status: res.status, delivery };
   } catch (e) {
-    hook.lastDeliveryAt = Date.now();
-    hook.lastStatus = 0;
-    store.markDirty();
+    const delivery = recordDelivery(store, hook, event, payload, 0, Date.now() - started, String(e).slice(0, 200));
     logger.debug("webhook delivery failed", { hookId: hook.id, err: String(e) });
-    return 0;
+    return { status: 0, delivery };
   }
 }
 
@@ -94,6 +137,7 @@ export async function handleWebhooks(
   let user: ReturnType<typeof requireActiveUser>;
   try {
     user = requireActiveUser(ctx);
+    requireScope(ctx, method === "GET" ? "read" : "api");
   } catch (e: unknown) {
     const code = ((e as { code?: string }).code || "NOT_AUTHENTICATED") as Parameters<typeof sendError>[1];
     sendError(res, code, (e as Error).message, undefined, requestId);
@@ -158,6 +202,39 @@ export async function handleWebhooks(
     return true;
   }
 
+  const mRetry = path.match(/^\/api\/v1\/webhooks\/([\w-]+)\/deliveries\/([\w-]+)\/retry$/);
+  if (mRetry && method === "POST") {
+    const hook = store.db.webhooks.find((w) => w.id === mRetry[1] && w.userId === user.id);
+    if (!hook) {
+      sendError(res, "NOT_FOUND", "Webhook not found.", undefined, requestId);
+      return true;
+    }
+    const orig = store.db.webhookDeliveries.find((d) => d.id === mRetry[2] && d.webhookId === hook.id);
+    if (!orig) {
+      sendError(res, "NOT_FOUND", "Webhook delivery not found.", undefined, requestId);
+      return true;
+    }
+    const out = await deliver(store, hook, orig.event, orig.payload);
+    sendJson(res, 200, { ok: out.status >= 200 && out.status < 300, status: out.status, delivery: out.delivery }, requestId);
+    return true;
+  }
+
+  const mDeliv = path.match(/^\/api\/v1\/webhooks\/([\w-]+)\/deliveries$/);
+  if (mDeliv && method === "GET") {
+    const hook = store.db.webhooks.find((w) => w.id === mDeliv[1] && w.userId === user.id);
+    if (!hook) {
+      sendError(res, "NOT_FOUND", "Webhook not found.", undefined, requestId);
+      return true;
+    }
+    const deliveries = store.db.webhookDeliveries
+      .filter((d) => d.webhookId === hook.id)
+      .slice()
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 20);
+    sendJson(res, 200, { deliveries }, requestId);
+    return true;
+  }
+
   const m = path.match(/^\/api\/v1\/webhooks\/([\w-]+)(\/test)?$/);
   if (m) {
     const hook = store.db.webhooks.find((w) => w.id === m[1] && w.userId === user.id);
@@ -169,13 +246,14 @@ export async function handleWebhooks(
       await store.tx(() => {
         const i = store.db.webhooks.findIndex((w) => w.id === hook.id);
         if (i >= 0) store.db.webhooks.splice(i, 1);
+        store.db.webhookDeliveries = store.db.webhookDeliveries.filter((d) => d.webhookId !== hook.id);
       });
       sendJson(res, 200, { ok: true }, requestId);
       return true;
     }
     if (method === "POST" && m[2] === "/test") {
-      const status = await deliver(store, hook, "webhook.test", { user: user.usernameLower });
-      sendJson(res, 200, { ok: status >= 200 && status < 300, status }, requestId);
+      const out = await deliver(store, hook, "webhook.test", { user: user.usernameLower });
+      sendJson(res, 200, { ok: out.status >= 200 && out.status < 300, status: out.status, delivery: out.delivery }, requestId);
       return true;
     }
   }

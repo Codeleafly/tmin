@@ -42,6 +42,8 @@ export function loadWorkerConfig(env: WorkerEnv, requestOrigin: string): WorkerC
     maxBodyBytes: Math.max(1024, num(env.MAX_BODY_BYTES, 10485760)),
     wsMaxFrameBytes: Math.max(1024, num(env.WS_MAX_FRAME_BYTES, 1048576)),
     wsMaxLifetimeSeconds: Math.max(60, num(env.WS_MAX_LIFETIME_SECONDS, 3600)),
+    heartbeatIntervalMs: Math.max(5000, num(env.HEARTBEAT_INTERVAL_MS, 25000)),
+    heartbeatTimeoutMs: Math.max(15000, num(env.HEARTBEAT_TIMEOUT_MS, 60000)),
     rateAuthPerMin: Math.max(1, num(env.RATE_AUTH_PER_MIN, 20)),
     rateApiPerMin: Math.max(1, num(env.RATE_API_PER_MIN, 300)),
     ratePublicPerMin: Math.max(1, num(env.RATE_PUBLIC_PER_MIN, 600)),
@@ -57,7 +59,7 @@ export const PAGE_CSP =
   "default-src 'self'; " +
   "style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; " +
   "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; " +
-  "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; " +
+  "img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws: wss:; " +
   "base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 export function jsonRes(status: number, body: unknown, requestId?: string, extraHeaders?: Record<string, string>): Response {
@@ -151,26 +153,35 @@ export function parseCookie(req: Request, name: string): string | null {
   return null;
 }
 
+export type TokenScope = "tunnel" | "api" | "read" | "admin";
+export const VALID_TOKEN_SCOPES = new Set<TokenScope>(["tunnel", "api", "read", "admin"]);
+
 export interface AuthCtx {
   user: UserRow | null;
   via: "session" | "token" | null;
   tokenId: string | null;
+  scopes: string[] | null;
+}
+
+export async function resolveBearerSecret(store: WorkerStore, secret: string, now = Date.now()): Promise<AuthCtx> {
+  const empty: AuthCtx = { user: null, via: null, tokenId: null, scopes: null };
+  if (!secret) return empty;
+  const hash = await sha256Hex(secret);
+  const tok = store.db.tokens.find((t) => t.tokenHash === hash);
+  if (!tok || tok.revokedAt !== null) return empty;
+  if (tok.expiresAt !== null && tok.expiresAt <= now) return empty;
+  const user = store.db.users.find((u) => u.id === tok.userId);
+  if (!user || user.status !== "active") return empty;
+  tok.lastUsedAt = now;
+  const scopes = Array.isArray(tok.scopes) && tok.scopes.length > 0 ? tok.scopes : ["tunnel", "api"];
+  return { user, via: "token", tokenId: tok.id, scopes };
 }
 
 export async function resolveAuth(store: WorkerStore, req: Request, now = Date.now()): Promise<AuthCtx> {
-  const empty: AuthCtx = { user: null, via: null, tokenId: null };
+  const empty: AuthCtx = { user: null, via: null, tokenId: null, scopes: null };
   const authz = req.headers.get("authorization");
   if (authz && authz.startsWith("Bearer ")) {
-    const secret = authz.slice(7).trim();
-    if (!secret) return empty;
-    const hash = await sha256Hex(secret);
-    const tok = store.db.tokens.find((t) => t.tokenHash === hash);
-    if (!tok || tok.revokedAt !== null) return empty;
-    if (tok.expiresAt !== null && tok.expiresAt <= now) return empty;
-    const user = store.db.users.find((u) => u.id === tok.userId);
-    if (!user || user.status !== "active") return empty;
-    tok.lastUsedAt = now;
-    return { user, via: "token", tokenId: tok.id };
+    return resolveBearerSecret(store, authz.slice(7).trim(), now);
   }
   const sid = parseCookie(req, SESSION_COOKIE);
   if (!sid) return empty;
@@ -179,7 +190,23 @@ export async function resolveAuth(store: WorkerStore, req: Request, now = Date.n
   if (!sess || sess.revokedAt !== null || sess.expiresAt <= now) return empty;
   const user = store.db.users.find((u) => u.id === sess.userId);
   if (!user || user.status === "suspended") return empty;
-  return { user, via: "session", tokenId: null };
+  return { user, via: "session", tokenId: null, scopes: null };
+}
+
+export function hasScope(ctx: AuthCtx, required: TokenScope): boolean {
+  if (ctx.via !== "token") return true;
+  const s = ctx.scopes || [];
+  if (required === "read") return s.includes("read") || s.includes("api") || s.includes("admin");
+  if (required === "api") return s.includes("api") || s.includes("admin");
+  if (required === "tunnel") return s.includes("tunnel");
+  if (required === "admin") return s.includes("admin");
+  return false;
+}
+
+export function requireScope(ctx: AuthCtx, required: TokenScope): void {
+  if (!hasScope(ctx, required)) {
+    throw Object.assign(new Error(`Token missing required "${required}" scope.`), { code: "FORBIDDEN" });
+  }
 }
 
 export function requireUser(ctx: AuthCtx): UserRow {
@@ -197,6 +224,7 @@ export function requireActiveUser(ctx: AuthCtx): UserRow {
 export function requireAdmin(ctx: AuthCtx): UserRow {
   const u = requireActiveUser(ctx);
   if (u.role !== "admin") throw Object.assign(new Error("Administrator access required."), { code: "FORBIDDEN" });
+  requireScope(ctx, "admin");
   return u;
 }
 
@@ -211,6 +239,7 @@ export function publicUser(u: UserRow, cfg: WorkerConfig): Record<string, unknow
     uploadLimit: u.uploadLimit === 0 ? cfg.freeUploadLimitBytes : u.uploadLimit,
     downloadLimit: u.downloadLimit === 0 ? cfg.freeDownloadLimitBytes : u.downloadLimit,
     maxTunnels: u.maxTunnels === 0 ? cfg.freeMaxConcurrentTunnels : u.maxTunnels,
+    totpEnabled: !!u.totp?.enabled,
     createdAt: u.createdAt,
   };
 }

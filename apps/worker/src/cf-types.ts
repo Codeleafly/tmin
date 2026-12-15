@@ -74,6 +74,8 @@ export interface WorkerEnv {
   MAX_BODY_BYTES?: string;
   WS_MAX_FRAME_BYTES?: string;
   WS_MAX_LIFETIME_SECONDS?: string;
+  HEARTBEAT_INTERVAL_MS?: string;
+  HEARTBEAT_TIMEOUT_MS?: string;
   RATE_AUTH_PER_MIN?: string;
   RATE_API_PER_MIN?: string;
   RATE_PUBLIC_PER_MIN?: string;
@@ -106,6 +108,8 @@ export interface WorkerConfig {
   maxBodyBytes: number;
   wsMaxFrameBytes: number;
   wsMaxLifetimeSeconds: number;
+  heartbeatIntervalMs: number;
+  heartbeatTimeoutMs: number;
   rateAuthPerMin: number;
   rateApiPerMin: number;
   ratePublicPerMin: number;

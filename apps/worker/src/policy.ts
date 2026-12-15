@@ -2,7 +2,7 @@
  * Worker-side per-route access policies, custom headers, inspector capture, and webhooks.
  */
 import type { WorkerConfig } from "./cf-types";
-import type { WorkerStore, RouteRow, WebhookRow } from "./db";
+import type { WorkerStore, RouteRow, WebhookRow, WebhookDeliveryRow } from "./db";
 import { sha256Hex, hmacSha256Hex, timingSafeEq, newId } from "./crypto";
 import { errRes, parseCookie } from "./helpers";
 
@@ -10,6 +10,36 @@ const REDACT_HEADERS = new Set([
   "authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token",
   "x-tmin-share", "x-tmin-access", "proxy-authorization",
 ]);
+
+const authFailures = new Map<string, { count: number; windowEnd: number; blockedUntil: number }>();
+
+function checkAuthCooldown(routeId: string, ip: string, now = Date.now()): number {
+  const rec = authFailures.get(`${routeId}:${ip}`);
+  if (!rec) return 0;
+  if (rec.blockedUntil > now) return Math.max(1, Math.ceil((rec.blockedUntil - now) / 1000));
+  if (rec.windowEnd <= now) authFailures.delete(`${routeId}:${ip}`);
+  return 0;
+}
+
+function recordAuthFailure(routeId: string, ip: string, now = Date.now()): number {
+  const key = `${routeId}:${ip}`;
+  let rec = authFailures.get(key);
+  if (!rec || rec.windowEnd <= now) {
+    rec = { count: 1, windowEnd: now + 60_000, blockedUntil: 0 };
+    authFailures.set(key, rec);
+    return 0;
+  }
+  rec.count += 1;
+  if (rec.count >= 5) {
+    rec.blockedUntil = now + 30_000;
+    return 30;
+  }
+  return 0;
+}
+
+function clearAuthFailures(routeId: string, ip: string): void {
+  authFailures.delete(`${routeId}:${ip}`);
+}
 
 function ipToInt(ip: string): number | null {
   const clean = ip.replace(/^::ffff:/, "");
@@ -44,8 +74,18 @@ export async function enforceRoutePolicy(
   clientAddress: string,
   requestId: string,
 ): Promise<{ allowed: true; setShareCookie?: string } | { allowed: false; response: Response; status: number }> {
+  if (route.denylist && route.denylist.some((rule) => ipMatchesRule(clientAddress, rule))) {
+    return { allowed: false, status: 403, response: errRes("FORBIDDEN", "Client IP is blocked by this route's denylist.", requestId) };
+  }
   const policy = route.policy;
   if (!policy || policy.mode === "public") return { allowed: true };
+
+  if (policy.mode === "basic" || policy.mode === "bearer" || policy.mode === "share_token") {
+    const cooldown = checkAuthCooldown(route.id, clientAddress);
+    if (cooldown > 0) {
+      return { allowed: false, status: 429, response: errRes("RATE_LIMITED", "Too many failed authentication attempts. Try again shortly.", requestId, { "retry-after": String(cooldown) }) };
+    }
+  }
 
   if (policy.mode === "ip_allowlist") {
     const ok = (policy.allowlist || []).some((rule) => ipMatchesRule(clientAddress, rule));
@@ -65,12 +105,17 @@ export async function enforceRoutePolicy(
           const u = decoded.slice(0, sep);
           const p = decoded.slice(sep + 1);
           if ((!policy.basicUser || u === policy.basicUser) && policy.secretHash && timingSafeEq(await sha256Hex(p), policy.secretHash)) {
+            clearAuthFailures(route.id, clientAddress);
             return { allowed: true };
           }
         }
       } catch {
         undefined;
       }
+    }
+    const retry = recordAuthFailure(route.id, clientAddress);
+    if (retry > 0) {
+      return { allowed: false, status: 429, response: errRes("RATE_LIMITED", "Too many failed authentication attempts. Try again shortly.", requestId, { "retry-after": String(retry) }) };
     }
     return {
       allowed: false,
@@ -85,7 +130,12 @@ export async function enforceRoutePolicy(
     const q = new URL(req.url).searchParams.get("access_token") || "";
     const supplied = auth.startsWith("Bearer ") ? auth.slice(7).trim() : (hdr || q).trim();
     if (supplied && policy.secretHash && timingSafeEq(await sha256Hex(supplied), policy.secretHash)) {
+      clearAuthFailures(route.id, clientAddress);
       return { allowed: true };
+    }
+    const retry = recordAuthFailure(route.id, clientAddress);
+    if (retry > 0) {
+      return { allowed: false, status: 429, response: errRes("RATE_LIMITED", "Too many failed authentication attempts. Try again shortly.", requestId, { "retry-after": String(retry) }) };
     }
     return { allowed: false, status: 401, response: errRes("NOT_AUTHENTICATED", "Valid route access token required.", requestId) };
   }
@@ -101,6 +151,7 @@ export async function enforceRoutePolicy(
       const h = await sha256Hex(candidate);
       const matched = (policy.shareTokens || []).find((t) => (t.expiresAt === null || t.expiresAt > now) && timingSafeEq(t.hash, h));
       if (matched) {
+        clearAuthFailures(route.id, clientAddress);
         return {
           allowed: true,
           setShareCookie: fromQuery
@@ -108,6 +159,10 @@ export async function enforceRoutePolicy(
             : undefined,
         };
       }
+    }
+    const retry = recordAuthFailure(route.id, clientAddress);
+    if (retry > 0) {
+      return { allowed: false, status: 429, response: errRes("RATE_LIMITED", "Too many failed authentication attempts. Try again shortly.", requestId, { "retry-after": String(retry) }) };
     }
     return { allowed: false, status: 403, response: errRes("FORBIDDEN", "Valid share token required (?tmin_share= or X-Tmin-Share).", requestId) };
   }
@@ -131,10 +186,12 @@ export function sanitizeHeaderMap(raw: unknown): Record<string, string> {
   return out;
 }
 
-export function redactInspectorHeaders(h: Record<string, string>): Record<string, string> {
+export function redactInspectorHeaders(h: Record<string, string>, extraRedact?: string[]): Record<string, string> {
+  const extra = extraRedact && extraRedact.length > 0 ? new Set(extraRedact.map((x) => x.toLowerCase())) : null;
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(h)) {
-    out[k] = REDACT_HEADERS.has(k.toLowerCase()) ? "[redacted]" : v.slice(0, 1024);
+    const lk = k.toLowerCase();
+    out[k] = REDACT_HEADERS.has(lk) || (extra !== null && extra.has(lk)) ? "[redacted]" : v.slice(0, 1024);
   }
   return out;
 }
@@ -180,8 +237,8 @@ export function captureInspectorEntry(
     status: entry.status,
     ms: entry.ms,
     clientIp: entry.clientIp,
-    reqHeaders: redactInspectorHeaders(entry.reqHeaders),
-    resHeaders: redactInspectorHeaders(entry.resHeaders),
+    reqHeaders: redactInspectorHeaders(entry.reqHeaders, route.redactHeaders),
+    resHeaders: redactInspectorHeaders(entry.resHeaders, route.redactHeaders),
     reqPreview: previewBytes(entry.reqBody, entry.reqHeaders["content-type"], cfg.inspectorMaxBodyBytes),
     resPreview: previewBytes(entry.resBody, entry.resHeaders["content-type"], cfg.inspectorMaxBodyBytes),
     upBytes: entry.upBytes,
@@ -189,12 +246,24 @@ export function captureInspectorEntry(
     replayable: entry.reqBody.byteLength <= cfg.inspectorMaxBodyBytes,
   });
   if (store.db.inspector.length > cfg.inspectorMaxEntries) {
-    store.db.inspector.splice(0, store.db.inspector.length - cfg.inspectorMaxEntries);
+    let over = store.db.inspector.length - cfg.inspectorMaxEntries;
+    for (let i = 0; i < store.db.inspector.length && over > 0; ) {
+      if (!store.db.inspector[i].pinned) {
+        store.db.inspector.splice(i, 1);
+        over--;
+      } else {
+        i++;
+      }
+    }
+    if (store.db.inspector.length > cfg.inspectorMaxEntries) {
+      store.db.inspector.splice(0, store.db.inspector.length - cfg.inspectorMaxEntries);
+    }
   }
 }
 
 export const WEBHOOK_EVENTS = new Set([
-  "tunnel.online", "tunnel.offline", "quota.exceeded", "route.policy_denied", "webhook.test",
+  "tunnel.online", "tunnel.offline", "quota.exceeded", "quota.warning",
+  "route.policy_denied", "route.updated", "circuit.opened", "health.down", "webhook.test",
 ]);
 
 function isPrivateHost(hostname: string): boolean {
@@ -221,8 +290,49 @@ export function validateWebhookUrl(raw: string, allowPrivate: boolean): { ok: tr
   return { ok: true, url: u.toString() };
 }
 
-export async function deliverWebhook(store: WorkerStore, hook: WebhookRow, event: string, payload: Record<string, unknown>): Promise<number> {
-  const body = JSON.stringify({ event, at: Date.now(), data: payload });
+function recordDelivery(
+  store: WorkerStore,
+  hook: WebhookRow,
+  event: string,
+  payload: Record<string, unknown>,
+  status: number,
+  latencyMs: number,
+  error: string | null,
+): WebhookDeliveryRow {
+  const row: WebhookDeliveryRow = {
+    id: newId("whd"),
+    webhookId: hook.id,
+    userId: hook.userId,
+    event,
+    payload,
+    status,
+    latencyMs,
+    error,
+    at: Date.now(),
+  };
+  store.db.webhookDeliveries.push(row);
+  const perHook = store.db.webhookDeliveries.filter((d) => d.webhookId === hook.id);
+  if (perHook.length > 20) {
+    const drop = new Set(perHook.slice(0, perHook.length - 20).map((d) => d.id));
+    store.db.webhookDeliveries = store.db.webhookDeliveries.filter((d) => !drop.has(d.id));
+  }
+  if (store.db.webhookDeliveries.length > 500) {
+    store.db.webhookDeliveries.splice(0, store.db.webhookDeliveries.length - 500);
+  }
+  hook.lastDeliveryAt = row.at;
+  hook.lastStatus = status;
+  store.flush();
+  return row;
+}
+
+export async function deliverWebhook(
+  store: WorkerStore,
+  hook: WebhookRow,
+  event: string,
+  payload: Record<string, unknown>,
+): Promise<{ status: number; delivery: WebhookDeliveryRow }> {
+  const started = Date.now();
+  const body = JSON.stringify({ event, at: started, data: payload });
   const sig = await hmacSha256Hex(hook.secret, body);
   try {
     const ctrl = new AbortController();
@@ -234,15 +344,11 @@ export async function deliverWebhook(store: WorkerStore, hook: WebhookRow, event
       signal: ctrl.signal,
     });
     clearTimeout(timer);
-    hook.lastDeliveryAt = Date.now();
-    hook.lastStatus = res.status;
-    store.flush();
-    return res.status;
-  } catch {
-    hook.lastDeliveryAt = Date.now();
-    hook.lastStatus = 0;
-    store.flush();
-    return 0;
+    const delivery = recordDelivery(store, hook, event, payload, res.status, Date.now() - started, res.status >= 400 ? `HTTP ${res.status}` : null);
+    return { status: res.status, delivery };
+  } catch (e) {
+    const delivery = recordDelivery(store, hook, event, payload, 0, Date.now() - started, String(e).slice(0, 200));
+    return { status: 0, delivery };
   }
 }
 

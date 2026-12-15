@@ -1,37 +1,30 @@
 /** Worker REST API handlers for resources, policies, inspector, webhooks, and admin. */
-import { routePathFor, publicUrlFor } from "../../../packages/shared/src/routes";
+import { routePathFor, publicUrlFor, ALL_SLOTS, isSlot } from "../../../packages/shared/src/routes";
 import { formatBytes } from "../../../packages/shared/src/quota";
-import { validateUsername } from "../../../packages/shared/src/usernames";
-import { str } from "../../../packages/shared/src/validate";
+import { str, email as isValidEmail } from "../../../packages/shared/src/validate";
 import { buildOpenApi } from "../../server/src/api/openapi";
 import type { WorkerConfig } from "./cf-types";
 import type { WorkerStore, RouteRow, WebhookRow } from "./db";
-import { newBearerToken, sha256Hex, hashPassword, newId, newRequestId, randomBytes } from "./crypto";
-import { jsonRes, errRes, readJsonBody, clientIp, resolveAuth, requireUser, requireActiveUser, requireAdmin, publicUser, audit, snapshotFor, addUsage } from "./helpers";
-import { sanitizeHeaderMap, captureInspectorEntry, validateWebhookUrl, deliverWebhook, WEBHOOK_EVENTS } from "./policy";
+import { newBearerToken, newId, newRequestId, randomBytes } from "./crypto";
+import { jsonRes, errRes, readJsonBody, clientIp, resolveAuth, requireUser, requireActiveUser, requireScope, VALID_TOKEN_SCOPES, publicUser, audit, snapshotFor, addUsage } from "./helpers";
+import { captureInspectorEntry, validateWebhookUrl, deliverWebhook, emitWebhook, WEBHOOK_EVENTS } from "./policy";
+import { safeRoute, validateRouteSlug, allocateRandomSlug, applyRouteSettings } from "./route-controls";
+import { handleWorkerAdmin } from "./api-admin";
+import { handleWorkerWave2Api, canReadRoute, canOperateRoute, canManageRoute, routeAccessFor } from "./api-analytics";
 import type { TunnelHubRuntime } from "./tunnel";
+import type { RealtimeHub } from "./api-chat";
 
-function safeRoute(r: RouteRow, ownerName: string, base: string, online: boolean) {
-  return {
-    id: r.id,
-    slot: r.slot,
-    path: routePathFor(ownerName, r.slot),
-    publicUrl: publicUrlFor(base, ownerName, r.slot),
-    online,
-    createdAt: r.createdAt,
-    inspectorEnabled: !!r.inspectorEnabled,
-    customHeaders: r.customHeaders || { request: {}, response: {} },
-    policy: r.policy
-      ? {
-          mode: r.policy.mode,
-          basicUser: r.policy.basicUser || null,
-          hasSecret: !!r.policy.secretHash,
-          allowlist: r.policy.allowlist || [],
-          shareTokens: (r.policy.shareTokens || []).map((t) => ({ id: t.id, name: t.name, prefix: t.prefix, createdAt: t.createdAt, expiresAt: t.expiresAt })),
-          updatedAt: r.policy.updatedAt,
-        }
-      : { mode: "public", basicUser: null, hasSecret: false, allowlist: [], shareTokens: [], updatedAt: r.createdAt },
-  };
+const ALLOWED_REPLAY_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+
+function matchesStatusFilter(status: number, raw: string): boolean {
+  if (!raw) return true;
+  const s = raw.trim().toLowerCase();
+  if (/^[1-5]xx$/.test(s)) {
+    const cls = Number(s[0]);
+    return status >= cls * 100 && status < (cls + 1) * 100;
+  }
+  const n = Number(s);
+  return n >= 100 ? status === n : true;
 }
 
 function allocateRoute(store: WorkerStore, userId: string, usernameLower: string, slot: number): RouteRow {
@@ -45,12 +38,6 @@ function allocateRoute(store: WorkerStore, userId: string, usernameLower: string
   return row;
 }
 
-function pageOf<T>(items: T[], q: URLSearchParams) {
-  const page = Math.max(1, Number(q.get("page") || 1));
-  const limit = Math.min(100, Math.max(1, Number(q.get("limit") || 20)));
-  return { data: items.slice((page - 1) * limit, (page - 1) * limit + limit), page, limit, total: items.length };
-}
-
 export async function handleWorkerApi(
   req: Request,
   store: WorkerStore,
@@ -58,6 +45,7 @@ export async function handleWorkerApi(
   rt: TunnelHubRuntime,
   url: URL,
   requestId: string,
+  hub?: RealtimeHub,
 ): Promise<Response> {
   const path = url.pathname;
   const method = req.method.toUpperCase();
@@ -69,17 +57,64 @@ export async function handleWorkerApi(
     return jsonRes(200, buildOpenApi(cfg.publicBaseUrl), requestId);
   }
 
+  const wave2Res = await handleWorkerWave2Api(req, store, cfg, rt, url, ctx, requestId, hub);
+  if (wave2Res) return wave2Res;
+
   // ---- /api/v1/me* ----
   if (method === "GET" && path === "/api/v1/me") {
     const u = requireUser(ctx);
+    requireScope(ctx, "read");
+    return jsonRes(200, { user: publicUser(u, cfg), scopes: ctx.via === "token" ? (ctx.scopes || []) : ["session"] }, requestId);
+  }
+  if (method === "PATCH" && path === "/api/v1/me") {
+    const u = requireActiveUser(ctx);
+    requireScope(ctx, "api");
+    const body = await readJsonBody(req, 4096);
+    if (typeof body.email !== "string" || !isValidEmail(body.email.trim().toLowerCase())) {
+      return errRes("BAD_REQUEST", "Valid email address is required.", requestId);
+    }
+    const nextEmail = body.email.trim().toLowerCase();
+    if (store.db.users.some((x) => x.email === nextEmail && x.id !== u.id)) {
+      return errRes("CONFLICT", "An account with this email already exists.", requestId);
+    }
+    u.email = nextEmail;
+    u.updatedAt = Date.now();
+    audit(store, { actorId: u.id, actor: u.usernameLower, action: "me.update", target: u.id, result: "ok", ip });
+    store.flush();
     return jsonRes(200, { user: publicUser(u, cfg) }, requestId);
+  }
+  if (method === "GET" && path === "/api/v1/me/export") {
+    const u = requireActiveUser(ctx);
+    requireScope(ctx, "read");
+    const live = rt.liveForUser(u.id);
+    return jsonRes(200, {
+      exportedAt: new Date().toISOString(),
+      user: publicUser(u, cfg),
+      usage: store.db.usage.filter((x) => x.userId === u.id),
+      routes: store.db.routes.filter((r) => r.userId === u.id).map((r) => safeRoute(r, u.usernameLower, cfg.publicBaseUrl, live.some((t) => t.slot === r.slot))),
+      tunnels: rt.tunnelListFor(u.id),
+      tokens: store.db.tokens.filter((t) => t.userId === u.id).map((t) => ({ id: t.id, name: t.name, prefix: t.prefix, scopes: t.scopes, createdAt: t.createdAt, expiresAt: t.expiresAt, lastUsedAt: t.lastUsedAt, revokedAt: t.revokedAt })),
+      webhooks: store.db.webhooks.filter((w) => w.userId === u.id).map((w) => ({ id: w.id, url: w.url, events: w.events, enabled: w.enabled, createdAt: w.createdAt, lastDeliveryAt: w.lastDeliveryAt, lastStatus: w.lastStatus })),
+      inspector: store.db.inspector.filter((x) => x.userId === u.id),
+      audit: store.db.audit.filter((a) => a.actorId === u.id).slice(-200),
+    }, requestId);
+  }
+  if (method === "GET" && path === "/api/v1/me/logs") {
+    const u = requireActiveUser(ctx);
+    requireScope(ctx, "read");
+    const myRouteIds = new Set(store.db.routes.filter((r) => r.userId === u.id).map((r) => r.id));
+    const myTunnelIds = new Set(store.db.tunnels.filter((t) => t.userId === u.id).map((t) => t.id));
+    const logs = store.db.requestLogs.filter((l) => myRouteIds.has(l.routeId) || myTunnelIds.has(l.tunnelId)).slice(-100).reverse();
+    return jsonRes(200, { logs }, requestId);
   }
   if (method === "GET" && path === "/api/v1/me/usage") {
     const u = requireActiveUser(ctx);
+    requireScope(ctx, "read");
     return jsonRes(200, { usage: snapshotFor(store, u, cfg), warnPercent: cfg.usageWarnPercent }, requestId);
   }
   if (method === "GET" && path === "/api/v1/me/limits") {
     const u = requireActiveUser(ctx);
+    requireScope(ctx, "read");
     return jsonRes(200, {
       limits: {
         maxTunnels: u.maxTunnels === 0 ? cfg.freeMaxConcurrentTunnels : u.maxTunnels,
@@ -92,40 +127,76 @@ export async function handleWorkerApi(
   }
   if (method === "GET" && path === "/api/v1/me/tunnels") {
     const u = requireActiveUser(ctx);
+    requireScope(ctx, "read");
     return jsonRes(200, { tunnels: rt.tunnelListFor(u.id) }, requestId);
   }
   if (method === "GET" && path === "/api/v1/me/routes") {
     const u = requireActiveUser(ctx);
+    requireScope(ctx, "read");
     const live = rt.liveForUser(u.id);
-    const routes = store.db.routes.filter((r) => r.userId === u.id).sort((a, b) => a.slot - b.slot)
-      .map((r) => safeRoute(r, u.usernameLower, cfg.publicBaseUrl, live.some((t) => t.slot === r.slot)));
-    return jsonRes(200, { routes, availableSlots: [1, 2, 3].filter((s) => !routes.some((r) => r.slot === s)) }, requestId);
+    const owned = store.db.routes.filter((r) => r.userId === u.id).sort((a, b) => a.slot - b.slot)
+      .map((r) => ({ ...safeRoute(r, u.usernameLower, cfg.publicBaseUrl, live.some((t) => t.slot === r.slot)), shared: false, myRole: "owner" }));
+    const includeShared = url.searchParams.get("includeShared") === "1";
+    const shared = includeShared
+      ? store.db.routes
+          .filter((r) => r.userId !== u.id && (r.collaborators || []).some((c) => c.userId === u.id))
+          .map((r) => {
+            const owner = store.db.users.find((x) => x.id === r.userId);
+            const ownerName = owner ? owner.usernameLower : r.usernameLower;
+            const col = (r.collaborators || []).find((c) => c.userId === u.id);
+            const online = rt.liveForUser(r.userId).some((t) => t.slot === r.slot);
+            return { ...safeRoute(r, ownerName, cfg.publicBaseUrl, online), shared: true, sharedRole: col?.role || "viewer", myRole: col?.role || "viewer", owner: ownerName };
+          })
+      : [];
+    return jsonRes(200, { routes: [...owned, ...shared], availableSlots: ALL_SLOTS.filter((s) => !owned.some((r) => r.slot === s)) }, requestId);
   }
 
   // ---- tokens ----
   if (path === "/api/v1/tokens" && (method === "GET" || method === "POST")) {
     const u = requireActiveUser(ctx);
     if (method === "GET") {
+      requireScope(ctx, "read");
       const tokens = store.db.tokens.filter((t) => t.userId === u.id && t.revokedAt === null)
         .map((t) => ({ id: t.id, name: t.name, prefix: t.prefix, scopes: t.scopes, createdAt: t.createdAt, expiresAt: t.expiresAt, lastUsedAt: t.lastUsedAt }));
       return jsonRes(200, { tokens }, requestId);
     }
+    requireScope(ctx, "api");
     const body = await readJsonBody(req, 4096);
     const name = typeof body.name === "string" ? body.name.slice(0, 64) || "cli" : "cli";
     const days = typeof body.expiresInDays === "number" ? body.expiresInDays : null;
     if (days !== null && (days < 1 || days > 365)) return errRes("BAD_REQUEST", "expiresInDays must be 1..365.", requestId);
+    let scopes = ["tunnel", "api"];
+    if (Array.isArray(body.scopes)) {
+      const cleaned = [...new Set(body.scopes.filter((s): s is string => typeof s === "string" && VALID_TOKEN_SCOPES.has(s as "tunnel")))];
+      if (cleaned.length === 0) return errRes("BAD_REQUEST", "Provide at least one valid scope (tunnel, api, read, admin).", requestId);
+      if (cleaned.includes("admin") && u.role !== "admin") return errRes("FORBIDDEN", "Only administrators can create admin-scoped tokens.", requestId);
+      scopes = cleaned;
+    }
     const { secret, prefix, hash } = await newBearerToken();
     const now = Date.now();
-    const row = { id: newId("tok"), userId: u.id, name, prefix, tokenHash: hash, scopes: ["tunnel", "api"], createdAt: now, expiresAt: days ? now + days * 86400_000 : null, lastUsedAt: null, revokedAt: null };
+    const row = { id: newId("tok"), userId: u.id, name, prefix, tokenHash: hash, scopes, createdAt: now, expiresAt: days ? now + days * 86400_000 : null, lastUsedAt: null, revokedAt: null };
     store.db.tokens.push(row);
     audit(store, { actorId: u.id, actor: u.usernameLower, action: "token.create", target: row.id, result: "ok", ip });
     store.flush();
-    return jsonRes(201, { token: { id: row.id, name: row.name, prefix: row.prefix, expiresAt: row.expiresAt }, secret, warning: "Store this secret now. It cannot be retrieved again." }, requestId);
+    return jsonRes(201, { token: { id: row.id, name: row.name, prefix: row.prefix, scopes: row.scopes, expiresAt: row.expiresAt }, secret, warning: "Store this secret now. It cannot be retrieved again." }, requestId);
   }
   {
+    const mRot = path.match(/^\/api\/v1\/tokens\/([\w-]+)\/rotate$/);
+    if (mRot && method === "POST") {
+      const u = requireActiveUser(ctx);
+      requireScope(ctx, "api");
+      const tok = store.db.tokens.find((t) => t.id === mRot[1] && t.userId === u.id);
+      if (!tok || tok.revokedAt !== null) return errRes("NOT_FOUND", "Token not found.", requestId);
+      const { secret, prefix, hash } = await newBearerToken();
+      tok.prefix = prefix; tok.tokenHash = hash; tok.createdAt = Date.now(); tok.lastUsedAt = null;
+      audit(store, { actorId: u.id, actor: u.usernameLower, action: "token.rotate", target: tok.id, result: "ok", ip });
+      store.flush();
+      return jsonRes(200, { token: { id: tok.id, name: tok.name, prefix: tok.prefix, scopes: tok.scopes, expiresAt: tok.expiresAt }, secret, warning: "Store this secret now. It cannot be retrieved again." }, requestId);
+    }
     const m = path.match(/^\/api\/v1\/tokens\/([\w-]+)$/);
     if (m && method === "DELETE") {
       const u = requireActiveUser(ctx);
+      requireScope(ctx, "api");
       const tok = store.db.tokens.find((t) => t.id === m[1] && t.userId === u.id);
       if (!tok || tok.revokedAt !== null) return errRes("NOT_FOUND", "Token not found.", requestId);
       tok.revokedAt = Date.now();
@@ -138,13 +209,15 @@ export async function handleWorkerApi(
   // ---- tunnels ----
   if (method === "GET" && path === "/api/v1/tunnels") {
     const u = requireActiveUser(ctx);
+    requireScope(ctx, "read");
     return jsonRes(200, { tunnels: rt.tunnelListFor(u.id) }, requestId);
   }
   if (method === "POST" && path === "/api/v1/tunnels") {
     const u = requireActiveUser(ctx);
+    requireScope(ctx, "api");
     const body = await readJsonBody(req, 4096);
     const slot = typeof body.slot === "number" ? body.slot : 1;
-    if (![1, 2, 3].includes(slot)) return errRes("BAD_REQUEST", "slot must be 1, 2 or 3.", requestId);
+    if (!isSlot(slot)) return errRes("BAD_REQUEST", "slot must be 1..10.", requestId);
     const route = allocateRoute(store, u.id, u.usernameLower, slot);
     audit(store, { actorId: u.id, actor: u.usernameLower, action: "route.ensure", target: route.id, result: "ok", ip });
     store.flush();
@@ -154,6 +227,7 @@ export async function handleWorkerApi(
     const m = path.match(/^\/api\/v1\/tunnels\/([\w-]+)(\/metrics)?$/);
     if (m) {
       const u = requireActiveUser(ctx);
+      requireScope(ctx, method === "GET" ? "read" : "api");
       const meta = store.db.tunnels.find((t) => t.id === m[1] && (u.role === "admin" || t.userId === u.id));
       if (!meta) return errRes("TUNNEL_NOT_FOUND", "Tunnel not found.", requestId);
       const live = rt.liveById(m[1]);
@@ -182,6 +256,7 @@ export async function handleWorkerApi(
   // ---- routes + policies + share tokens ----
   if (method === "GET" && path === "/api/v1/routes") {
     const u = requireActiveUser(ctx);
+    requireScope(ctx, "read");
     const live = rt.liveForUser(u.id);
     const routes = store.db.routes.filter((r) => r.userId === u.id).sort((a, b) => a.slot - b.slot)
       .map((r) => safeRoute(r, u.usernameLower, cfg.publicBaseUrl, live.some((t) => t.slot === r.slot)));
@@ -189,19 +264,36 @@ export async function handleWorkerApi(
   }
   if (method === "POST" && path === "/api/v1/routes") {
     const u = requireActiveUser(ctx);
+    requireScope(ctx, "api");
     const body = await readJsonBody(req, 4096);
-    const slot = typeof body.slot === "number" ? body.slot : 1;
-    if (![1, 2, 3].includes(slot)) return errRes("BAD_REQUEST", "slot must be 1, 2 or 3.", requestId);
+    const existingRoutes = store.db.routes.filter((r) => r.userId === u.id);
+    let slot: number;
+    if (body.slot !== undefined) {
+      if (typeof body.slot !== "number" || !isSlot(body.slot)) return errRes("BAD_REQUEST", "slot must be 1..10.", requestId);
+      slot = body.slot;
+    } else if (body.slug !== undefined || body.random === true) {
+      const preferred = ALL_SLOTS.filter((s) => s !== 1).find((s) => !existingRoutes.some((r) => r.slot === s));
+      const fallback = existingRoutes.some((r) => r.slot === 1) ? undefined : 1;
+      const picked = preferred ?? fallback;
+      if (!picked) return errRes("ROUTE_CONFLICT", "All 10 route slots are allocated. Release one or specify a slot.", requestId);
+      slot = picked;
+    } else {
+      slot = 1;
+    }
     const route = allocateRoute(store, u.id, u.usernameLower, slot);
+    if (body.random === true) route.slug = allocateRandomSlug(store, u.id, route.id);
+    else if (body.slug !== undefined) route.slug = validateRouteSlug(store, u.id, route.id, body.slug);
     store.flush();
-    return jsonRes(201, { route: safeRoute(route, u.usernameLower, cfg.publicBaseUrl, false) }, requestId);
+    return jsonRes(201, { route: safeRoute(route, u.usernameLower, cfg.publicBaseUrl, rt.liveForUser(u.id).some((t) => t.slot === route.slot)) }, requestId);
   }
   {
     const mShDel = path.match(/^\/api\/v1\/routes\/([\w-]+)\/share-tokens\/([\w-]+)$/);
     if (mShDel && method === "DELETE") {
       const u = requireActiveUser(ctx);
-      const route = store.db.routes.find((r) => r.id === mShDel[1] && (u.role === "admin" || r.userId === u.id));
+      requireScope(ctx, "api");
+      const route = store.db.routes.find((r) => r.id === mShDel[1] && canReadRoute(r, u));
       if (!route) return errRes("NOT_FOUND", "Route not found.", requestId);
+      if (!canManageRoute(route, u)) return errRes("FORBIDDEN", "Only route owner or admin collaborator can revoke share tokens.", requestId);
       const list = route.policy?.shareTokens || [];
       const i = list.findIndex((t) => t.id === mShDel[2]);
       if (i < 0) return errRes("NOT_FOUND", "Share token not found.", requestId);
@@ -214,15 +306,20 @@ export async function handleWorkerApi(
     const mSh = path.match(/^\/api\/v1\/routes\/([\w-]+)\/share-tokens$/);
     if (mSh && method === "POST") {
       const u = requireActiveUser(ctx);
-      const route = store.db.routes.find((r) => r.id === mSh[1] && (u.role === "admin" || r.userId === u.id));
+      requireScope(ctx, "api");
+      const route = store.db.routes.find((r) => r.id === mSh[1] && canReadRoute(r, u));
       if (!route) return errRes("NOT_FOUND", "Route not found.", requestId);
+      if (!canManageRoute(route, u)) return errRes("FORBIDDEN", "Only route owner or admin collaborator can create share tokens.", requestId);
       const body = await readJsonBody(req, 4096);
       const name = typeof body.name === "string" ? body.name.trim().slice(0, 64) || "share" : "share";
       const days = typeof body.expiresInDays === "number" ? body.expiresInDays : null;
+      const secs = typeof body.expiresInSeconds === "number" ? body.expiresInSeconds : null;
       if (days !== null && (days < 1 || days > 365)) return errRes("BAD_REQUEST", "expiresInDays must be 1..365.", requestId);
+      if (secs !== null && (secs < 60 || secs > 31_536_000)) return errRes("BAD_REQUEST", "expiresInSeconds must be 60..31536000.", requestId);
       const { secret, prefix, hash } = await newBearerToken();
       const now = Date.now();
-      const entry = { id: newId("shr"), name, prefix, hash, createdAt: now, expiresAt: days ? now + days * 86400_000 : null };
+      const expiresAt = secs ? now + secs * 1000 : days ? now + days * 86400_000 : null;
+      const entry = { id: newId("shr"), name, prefix, hash, createdAt: now, expiresAt };
       if (!route.policy) route.policy = { mode: "share_token", shareTokens: [], updatedAt: now };
       if (!Array.isArray(route.policy.shareTokens)) route.policy.shareTokens = [];
       route.policy.shareTokens.push(entry);
@@ -234,41 +331,33 @@ export async function handleWorkerApi(
     const mPol = path.match(/^\/api\/v1\/routes\/([\w-]+)\/policy$/);
     if (mPol && method === "PATCH") {
       const u = requireActiveUser(ctx);
-      const route = store.db.routes.find((r) => r.id === mPol[1] && (u.role === "admin" || r.userId === u.id));
+      requireScope(ctx, "api");
+      const route = store.db.routes.find((r) => r.id === mPol[1] && canReadRoute(r, u));
       if (!route) return errRes("NOT_FOUND", "Route not found.", requestId);
-      const body = await readJsonBody(req, 8192);
-      const mode = body.mode;
-      if (mode !== undefined && !["public", "basic", "bearer", "ip_allowlist", "share_token"].includes(String(mode))) {
-        return errRes("BAD_REQUEST", "Invalid policy mode.", requestId);
+      const role = routeAccessFor(route, u);
+      if (role === "viewer") return errRes("FORBIDDEN", "Viewer collaborators cannot modify route settings.", requestId);
+      const body = await readJsonBody(req, 65536);
+      if (role === "operator") {
+        const allowedOpKeys = new Set(["paused", "offlineMessage", "offlineTitle", "inspectorEnabled"]);
+        if (Object.keys(body).some((k) => !allowedOpKeys.has(k))) return errRes("FORBIDDEN", "Operator collaborators can only toggle pause or inspector.", requestId);
       }
-      const now = Date.now();
-      if (!route.policy) route.policy = { mode: "public", updatedAt: now };
-      if (mode) route.policy.mode = mode as NonNullable<RouteRow["policy"]>["mode"];
-      if (typeof body.basicUser === "string") route.policy.basicUser = body.basicUser.trim().slice(0, 64);
-      if (typeof body.secret === "string" && body.secret.trim()) route.policy.secretHash = await sha256Hex(body.secret.trim());
-      if (Array.isArray(body.allowlist)) {
-        route.policy.allowlist = body.allowlist.filter((x): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean).slice(0, 64);
-      }
-      if (typeof body.inspectorEnabled === "boolean") route.inspectorEnabled = body.inspectorEnabled;
-      if (body.customHeaders && typeof body.customHeaders === "object" && !Array.isArray(body.customHeaders)) {
-        const ch = body.customHeaders as Record<string, unknown>;
-        route.customHeaders = { request: sanitizeHeaderMap(ch.request), response: sanitizeHeaderMap(ch.response) };
-      }
-      route.policy.updatedAt = now;
+      await applyRouteSettings(store, route, body);
       const owner = store.db.users.find((x) => x.id === route.userId);
       const ownerName = owner ? owner.usernameLower : route.usernameLower;
-      audit(store, { actorId: u.id, actor: u.usernameLower, action: "route.policy", target: `${route.id}:${route.policy.mode}`, result: "ok", ip });
+      emitWebhook(store, route.userId, "route.updated", { routeId: route.id, updatedBy: u.usernameLower });
+      audit(store, { actorId: u.id, actor: u.usernameLower, action: "route.policy", target: `${route.id}:${route.policy?.mode}`, result: "ok", ip });
       store.flush();
       return jsonRes(200, { route: safeRoute(route, ownerName, cfg.publicBaseUrl, rt.liveForUser(route.userId).some((t) => t.slot === route.slot)) }, requestId);
     }
     const m = path.match(/^\/api\/v1\/routes\/([\w-]+)$/);
     if (m) {
       const u = requireActiveUser(ctx);
-      const route = store.db.routes.find((r) => r.id === m[1] && (u.role === "admin" || r.userId === u.id));
+      requireScope(ctx, method === "GET" ? "read" : "api");
+      const route = store.db.routes.find((r) => r.id === m[1] && (method === "GET" ? canReadRoute(r, u) : (u.role === "admin" || r.userId === u.id)));
       if (!route) return errRes("NOT_FOUND", "Route not found.", requestId);
       const owner = store.db.users.find((x) => x.id === route.userId);
       const ownerName = owner ? owner.usernameLower : "?";
-      if (method === "GET") return jsonRes(200, { route: { ...safeRoute(route, ownerName, cfg.publicBaseUrl, rt.liveForUser(route.userId).some((t) => t.slot === route.slot)), owner: ownerName } }, requestId);
+      if (method === "GET") return jsonRes(200, { route: { ...safeRoute(route, ownerName, cfg.publicBaseUrl, rt.liveForUser(route.userId).some((t) => t.slot === route.slot)), owner: ownerName, myRole: routeAccessFor(route, u) } }, requestId);
       if (method === "DELETE") {
         if (rt.liveForUser(route.userId).some((t) => t.slot === route.slot)) {
           return errRes("ROUTE_CONFLICT", "Route has a live tunnel. Stop the tunnel first, then release the route.", requestId);
@@ -306,54 +395,121 @@ export async function handleWorkerApi(
   // ---- inspector ----
   if (path.startsWith("/api/v1/inspector")) {
     const u = requireActiveUser(ctx);
-    if (path === "/api/v1/inspector/requests" && method === "GET") {
+    requireScope(ctx, method === "GET" ? "read" : "api");
+    if (path === "/api/v1/inspector/export" && method === "GET") {
       const routeId = url.searchParams.get("routeId") || "";
+      let items = store.db.inspector.filter((x) => {
+        if (u.role === "admin" || x.userId === u.id) return true;
+        const r = store.db.routes.find((rt) => rt.id === x.routeId);
+        return r ? canReadRoute(r, u) : false;
+      });
+      if (routeId) items = items.filter((x) => x.routeId === routeId);
+      items = [...items].sort((a, b) => b.at - a.at).slice(0, 200);
+      const base = cfg.publicBaseUrl.replace(/\/$/, "");
+      const entries = items.map((x) => ({
+        startedDateTime: new Date(x.at).toISOString(),
+        time: x.ms,
+        request: {
+          method: x.method, url: `${base}${x.path}`, httpVersion: "HTTP/1.1",
+          headers: Object.entries(x.reqHeaders).map(([name, value]) => ({ name, value })),
+          queryString: [], headersSize: -1, bodySize: x.upBytes,
+          ...(x.reqPreview ? { postData: { mimeType: x.reqHeaders["content-type"] || "text/plain", text: x.reqPreview } } : {}),
+        },
+        response: {
+          status: x.status, statusText: "", httpVersion: "HTTP/1.1",
+          headers: Object.entries(x.resHeaders).map(([name, value]) => ({ name, value })),
+          content: { size: x.downBytes, mimeType: x.resHeaders["content-type"] || "text/plain", text: x.resPreview },
+          headersSize: -1, bodySize: x.downBytes,
+        },
+        cache: {},
+        timings: { send: 0, wait: x.ms, receive: 0 },
+      }));
+      return new Response(JSON.stringify({ log: { version: "1.2", creator: { name: "tmin", version: "1.0.1" }, entries } }, null, 2), {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8", "content-disposition": 'attachment; filename="tmin-inspector.har"', "x-request-id": requestId, "cache-control": "no-store" },
+      });
+    }
+    if (path === "/api/v1/inspector/requests" && method === "GET") {
+      const routeId = url.searchParams.get("routeId") || url.searchParams.get("route") || "";
       const tunnelId = url.searchParams.get("tunnelId") || "";
       const mFilter = (url.searchParams.get("method") || "").toUpperCase();
-      const statusFilter = Number(url.searchParams.get("status") || "0");
-      const search = (url.searchParams.get("search") || "").toLowerCase();
+      const statusRaw = url.searchParams.get("status") || "";
+      const search = (url.searchParams.get("q") || url.searchParams.get("search") || "").toLowerCase();
       const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 50)));
-      let items = store.db.inspector.filter((x) => u.role === "admin" || x.userId === u.id);
+      let items = store.db.inspector.filter((x) => {
+        if (u.role === "admin" || x.userId === u.id) return true;
+        const r = store.db.routes.find((rt) => rt.id === x.routeId);
+        return r ? canReadRoute(r, u) : false;
+      });
       if (routeId) items = items.filter((x) => x.routeId === routeId);
       if (tunnelId) items = items.filter((x) => x.tunnelId === tunnelId);
       if (mFilter) items = items.filter((x) => x.method === mFilter);
-      if (statusFilter >= 100) items = items.filter((x) => x.status === statusFilter);
-      if (search) items = items.filter((x) => x.path.toLowerCase().includes(search) || x.requestId.toLowerCase().includes(search));
+      if (statusRaw) items = items.filter((x) => matchesStatusFilter(x.status, statusRaw));
+      if (search) items = items.filter((x) => x.path.toLowerCase().includes(search) || x.requestId.toLowerCase().includes(search) || x.method.toLowerCase().includes(search) || x.reqPreview.toLowerCase().includes(search) || x.resPreview.toLowerCase().includes(search));
       return jsonRes(200, { requests: [...items].sort((a, b) => b.at - a.at).slice(0, limit) }, requestId);
     }
     if (path === "/api/v1/inspector/requests" && method === "DELETE") {
-      store.db.inspector = store.db.inspector.filter((x) => x.userId !== u.id);
+      const routeId = url.searchParams.get("routeId") || url.searchParams.get("route") || "";
+      store.db.inspector = store.db.inspector.filter((x) => x.userId !== u.id || (routeId && x.routeId !== routeId));
       store.flush();
       return jsonRes(200, { ok: true }, requestId);
     }
-    const m = path.match(/^\/api\/v1\/inspector\/requests\/([\w-]+)(\/replay)?$/);
+    const m = path.match(/^\/api\/v1\/inspector\/requests\/([\w-]+)(\/replay|\/pin)?$/);
     if (m) {
-      const row = store.db.inspector.find((x) => x.id === m[1] && (u.role === "admin" || x.userId === u.id));
+      const row = store.db.inspector.find((x) => {
+        if (x.id !== m[1]) return false;
+        if (u.role === "admin" || x.userId === u.id) return true;
+        const r = store.db.routes.find((rt) => rt.id === x.routeId);
+        return r ? canReadRoute(r, u) : false;
+      });
       if (!row) return errRes("NOT_FOUND", "Captured request not found.", requestId);
       if (method === "GET" && !m[2]) return jsonRes(200, { request: row }, requestId);
+      if (method === "POST" && m[2] === "/pin") {
+        const route = store.db.routes.find((r) => r.id === row.routeId);
+        if (route && !canOperateRoute(route, u)) return errRes("FORBIDDEN", "Operator or owner access required.", requestId);
+        const body = await readJsonBody(req, 1024);
+        row.pinned = typeof body.pinned === "boolean" ? body.pinned : !row.pinned;
+        store.flush();
+        return jsonRes(200, { request: row }, requestId);
+      }
       if (method === "POST" && m[2] === "/replay") {
         const route = store.db.routes.find((r) => r.id === row.routeId);
         if (!route) return errRes("NOT_FOUND", "Route no longer exists.", requestId);
+        if (!canOperateRoute(route, u)) return errRes("FORBIDDEN", "Operator or owner access required to replay requests.", requestId);
+        const overrides = await readJsonBody(req, 65536);
+        const repMethod = typeof overrides.method === "string" ? overrides.method.trim().toUpperCase() : row.method;
+        if (!ALLOWED_REPLAY_METHODS.has(repMethod)) return errRes("BAD_REQUEST", `Method ${repMethod} not supported.`, requestId);
+        const repPath = typeof overrides.path === "string" ? (overrides.path.trim().startsWith("/") ? overrides.path.trim().slice(0, 512) : `/${overrides.path.trim().slice(0, 511)}`) : row.path;
         const routePath = route.slot === 1 ? `/${route.usernameLower}` : `/${route.usernameLower}/${route.slot}`;
         const tunnel = rt.liveByRoute(routePath);
         if (!tunnel) return errRes("ROUTE_OFFLINE", "No live tunnel connected on this route to replay.", requestId);
         const replayRid = newRequestId();
         const headers: Record<string, string> = {};
         for (const [k, v] of Object.entries(row.reqHeaders)) if (v !== "[redacted]") headers[k] = v;
+        if (overrides.headers && typeof overrides.headers === "object" && !Array.isArray(overrides.headers)) {
+          for (const [k, v] of Object.entries(overrides.headers as Record<string, unknown>)) {
+            const lk = k.trim().toLowerCase();
+            if (/^[a-z0-9-]+$/.test(lk) && lk !== "host" && lk !== "content-length" && typeof v === "string") headers[lk] = v.replace(/[\r\n]/g, "").slice(0, 1024);
+          }
+        }
         headers["x-request-id"] = replayRid;
         headers["x-tmin-replay"] = row.requestId;
-        const body = row.reqPreview && !row.reqPreview.startsWith("[binary ") ? new TextEncoder().encode(row.reqPreview) : new Uint8Array(0);
+        const bodyStr = typeof overrides.body === "string" ? overrides.body : (row.reqPreview && !row.reqPreview.startsWith("[binary ") ? row.reqPreview : "");
+        const body = bodyStr ? new TextEncoder().encode(bodyStr) : new Uint8Array(0);
         const started = Date.now();
-        const out = await rt.dispatchToTunnel(tunnel, { requestId: replayRid, method: row.method, path: row.path, headers, wsUpgrade: false }, body);
+        const out = await rt.dispatchToTunnel(tunnel, { requestId: replayRid, method: repMethod, path: repPath, headers, wsUpgrade: false }, body, { timeoutMs: route.timeoutMs, maxBodyBytes: route.maxBodyBytes });
+        const durationMs = Date.now() - started;
+        const bodyPreview = new TextDecoder().decode(out.body.subarray(0, cfg.inspectorMaxBodyBytes));
         addUsage(store, route.userId, body.byteLength, out.body.byteLength);
         captureInspectorEntry(store, cfg, route, {
-          requestId: replayRid, tunnelId: tunnel.id, method: row.method, path: row.path, status: out.status,
-          ms: Date.now() - started, clientIp: "replay", reqHeaders: headers, resHeaders: out.headers,
+          requestId: replayRid, tunnelId: tunnel.id, method: repMethod, path: repPath, status: out.status,
+          ms: durationMs, clientIp: "replay", reqHeaders: headers, resHeaders: out.headers,
           reqBody: body, resBody: out.body, upBytes: body.byteLength, downBytes: out.body.byteLength,
         });
         store.flush();
         return jsonRes(200, {
-          replayed: { requestId: replayRid, status: out.status, ms: Date.now() - started, downBytes: out.body.byteLength, preview: new TextDecoder().decode(out.body.subarray(0, cfg.inspectorMaxBodyBytes)) },
+          replayed: { requestId: replayRid, status: out.status, ms: durationMs, downBytes: out.body.byteLength, preview: bodyPreview },
+          replay: { requestId: replayRid, status: out.status, headers: out.headers, bodyPreview, durationMs, origStatus: row.status, bodyChanged: bodyPreview !== row.resPreview },
         }, requestId);
       }
     }
@@ -362,6 +518,7 @@ export async function handleWorkerApi(
   // ---- webhooks ----
   if (path.startsWith("/api/v1/webhooks")) {
     const u = requireActiveUser(ctx);
+    requireScope(ctx, method === "GET" ? "read" : "api");
     if (path === "/api/v1/webhooks" && method === "GET") {
       return jsonRes(200, {
         webhooks: store.db.webhooks.filter((w) => w.userId === u.id).map((w) => ({
@@ -391,166 +548,20 @@ export async function handleWorkerApi(
       if (method === "DELETE" && !m[2]) {
         const i = store.db.webhooks.findIndex((w) => w.id === hook.id);
         if (i >= 0) store.db.webhooks.splice(i, 1);
+        store.db.webhookDeliveries = store.db.webhookDeliveries.filter((d) => d.webhookId !== hook.id);
         store.flush();
         return jsonRes(200, { ok: true }, requestId);
       }
       if (method === "POST" && m[2] === "/test") {
-        const status = await deliverWebhook(store, hook, "webhook.test", { user: u.usernameLower });
-        return jsonRes(200, { ok: status >= 200 && status < 300, status }, requestId);
+        const out = await deliverWebhook(store, hook, "webhook.test", { user: u.usernameLower });
+        return jsonRes(200, { ok: out.status >= 200 && out.status < 300, status: out.status, delivery: out.delivery }, requestId);
       }
     }
   }
 
   // ---- admin ----
-  if (path.startsWith("/api/v1/admin")) {
-    const admin = requireAdmin(ctx);
-    if (method === "GET" && path === "/api/v1/admin/users") {
-      const q = (url.searchParams.get("search") || "").toLowerCase();
-      const status = url.searchParams.get("status") || "";
-      let users = [...store.db.users];
-      if (q) users = users.filter((u) => u.usernameLower.includes(q) || u.email.includes(q));
-      if (status) users = users.filter((u) => u.status === status);
-      users.sort((a, b) => (a.status === "pending" ? -1 : 1) - (b.status === "pending" ? -1 : 1) || b.createdAt - a.createdAt);
-      const pg = pageOf(users, url.searchParams);
-      return jsonRes(200, { ...pg, data: pg.data.map((u) => publicUser(u, cfg)) }, requestId);
-    }
-    const um = path.match(/^\/api\/v1\/admin\/users\/([\w-]+)(\/[\w-]+)?$/);
-    if (um) {
-      const target = store.db.users.find((u) => u.id === um[1]);
-      if (!target) return errRes("NOT_FOUND", "User not found.", requestId);
-      const sub = um[2] || "";
-      if (method === "GET" && !sub) {
-        const snap = snapshotFor(store, target, cfg);
-        return jsonRes(200, { user: publicUser(target, cfg), usage: { up: snap.uploadUsed, down: snap.downloadUsed }, routes: store.db.routes.filter((r) => r.userId === target.id), tunnels: store.db.tunnels.filter((t) => t.userId === target.id).slice(-20) }, requestId);
-      }
-      const body = method === "PATCH" || method === "POST" ? await readJsonBody(req, 4096) : {};
-      if (method === "PATCH" && sub === "/status") {
-        const st = body.status;
-        if (st !== "active" && st !== "suspended" && st !== "pending") return errRes("BAD_REQUEST", "status must be active, pending, or suspended.", requestId);
-        target.status = st;
-        target.updatedAt = Date.now();
-        if (st !== "active") {
-          for (const t of rt.liveForUser(target.id)) rt.terminateTunnel(t.id, st === "pending" ? "Account pending approval." : "Account suspended.");
-        }
-        audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.user.status", target: `${target.id}:${st}`, result: "ok", ip });
-        store.flush();
-        return jsonRes(200, { user: publicUser(target, cfg) }, requestId);
-      }
-      if (method === "PATCH" && sub === "/limits") {
-        const n = (v: unknown) => (typeof v === "number" && v >= -1 && v <= 1e15 ? Math.floor(v) : undefined);
-        const up = n(body.uploadLimit), down = n(body.downloadLimit), mt = n(body.maxTunnels);
-        if (up === undefined && down === undefined && mt === undefined) return errRes("BAD_REQUEST", "Provide uploadLimit, downloadLimit or maxTunnels.", requestId);
-        if (up !== undefined) target.uploadLimit = up;
-        if (down !== undefined) target.downloadLimit = down;
-        if (mt !== undefined) target.maxTunnels = mt;
-        target.updatedAt = Date.now();
-        audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.user.limits", target: target.id, result: "ok", ip });
-        store.flush();
-        return jsonRes(200, { user: publicUser(target, cfg) }, requestId);
-      }
-      if (method === "PATCH" && sub === "/role") {
-        const role = body.role;
-        if (role !== "admin" && role !== "user") return errRes("BAD_REQUEST", "role must be admin or user.", requestId);
-        if (target.id === admin.id && role !== "admin") return errRes("FORBIDDEN", "You cannot demote your own account.", requestId);
-        if (target.role === "admin" && role === "user" && store.db.users.filter((u) => u.role === "admin" && u.status === "active").length <= 1) {
-          return errRes("FORBIDDEN", "Cannot demote the last active administrator.", requestId);
-        }
-        target.role = role;
-        target.updatedAt = Date.now();
-        if (role === "admin") { target.uploadLimit = -1; target.downloadLimit = -1; target.maxTunnels = -1; }
-        audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.user.role", target: `${target.id}:${role}`, result: "ok", ip });
-        store.flush();
-        return jsonRes(200, { user: publicUser(target, cfg) }, requestId);
-      }
-      if (method === "PATCH" && sub === "/username") {
-        const v = validateUsername(typeof body.username === "string" ? body.username : "");
-        if (!v.ok) return errRes(v.code, v.message, requestId);
-        if (store.db.users.some((u) => u.usernameLower === v.value && u.id !== target.id)) return errRes("USERNAME_TAKEN", "Username is already taken.", requestId);
-        if (rt.liveForUser(target.id).length > 0) return errRes("ROUTE_CONFLICT", "User has live tunnels. Terminate them before renaming.", requestId);
-        const old = target.usernameLower;
-        target.username = v.value; target.usernameLower = v.value; target.updatedAt = Date.now();
-        for (const r of store.db.routes) if (r.userId === target.id) r.usernameLower = v.value;
-        for (const m of store.db.tunnels) if (m.userId === target.id && !m.anon) m.routePath = m.slot === 1 ? `/${v.value}` : `/${v.value}/${m.slot}`;
-        audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.user.rename", target: `${old}->${v.value}`, result: "ok", ip });
-        store.flush();
-        return jsonRes(200, { user: publicUser(target, cfg) }, requestId);
-      }
-      if (method === "POST" && sub === "/revoke-sessions") {
-        const now = Date.now();
-        for (const s of store.db.sessions) if (s.userId === target.id && s.revokedAt === null) s.revokedAt = now;
-        if (body.tokens !== false) for (const t of store.db.tokens) if (t.userId === target.id && t.revokedAt === null) t.revokedAt = now;
-        audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.user.revoke", target: target.id, result: "ok", ip });
-        store.flush();
-        return jsonRes(200, { ok: true }, requestId);
-      }
-      if (method === "POST" && sub === "/reset-password") {
-        const hashed = await hashPassword(typeof body.newPassword === "string" ? body.newPassword : "");
-        target.passwordHash = hashed; target.updatedAt = Date.now();
-        for (const s of store.db.sessions) if (s.userId === target.id && s.revokedAt === null) s.revokedAt = Date.now();
-        audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.user.reset-password", target: target.id, result: "ok", ip });
-        store.flush();
-        return jsonRes(200, { ok: true }, requestId);
-      }
-    }
-    if (method === "GET" && path === "/api/v1/admin/tunnels") return jsonRes(200, { live: rt.allLiveAdmin(), liveCount: rt.liveCount() }, requestId);
-    const atm = path.match(/^\/api\/v1\/admin\/tunnels\/([\w-]+)$/);
-    if (atm && method === "DELETE") {
-      if (!rt.terminateTunnel(atm[1], "Terminated by administrator.")) return errRes("TUNNEL_NOT_FOUND", "Tunnel not found.", requestId);
-      audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.tunnel.terminate", target: atm[1], result: "ok", ip });
-      store.flush();
-      return jsonRes(200, { ok: true }, requestId);
-    }
-    if (method === "GET" && path === "/api/v1/admin/anon") return jsonRes(200, { sessions: rt.anonListAdmin() }, requestId);
-    if (method === "GET" && path === "/api/v1/admin/metrics") return jsonRes(200, { metrics: rt.metricsAdmin() }, requestId);
-    if (method === "GET" && path === "/api/v1/admin/audit-logs") {
-      const q = (url.searchParams.get("search") || "").toLowerCase();
-      let rows = [...store.db.audit].sort((a, b) => b.at - a.at);
-      if (q) rows = rows.filter((a) => `${a.action} ${a.actor} ${a.target} ${a.result}`.toLowerCase().includes(q));
-      return jsonRes(200, pageOf(rows, url.searchParams), requestId);
-    }
-    if (path === "/api/v1/admin/config/quotas") {
-      if (method === "GET") {
-        return jsonRes(200, { quotas: { freeMaxConcurrentTunnels: cfg.freeMaxConcurrentTunnels, freeUploadLimitBytes: cfg.freeUploadLimitBytes, freeDownloadLimitBytes: cfg.freeDownloadLimitBytes, anonymousTtlSeconds: cfg.anonymousTtlSeconds, usageWarnPercent: cfg.usageWarnPercent } }, requestId);
-      }
-      if (method === "PATCH") {
-        const body = await readJsonBody(req, 4096);
-        const apply = (k: "freeMaxConcurrentTunnels" | "freeUploadLimitBytes" | "freeDownloadLimitBytes" | "anonymousTtlSeconds" | "usageWarnPercent", min: number, max: number) => {
-          const v = body[k];
-          if (v === undefined) return;
-          if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw Object.assign(new Error(`${k} must be an integer ${min}..${max}.`), { code: "BAD_REQUEST" });
-          cfg[k] = v;
-        };
-        apply("freeMaxConcurrentTunnels", 1, 10);
-        apply("freeUploadLimitBytes", 0, 1e15);
-        apply("freeDownloadLimitBytes", 0, 1e15);
-        apply("anonymousTtlSeconds", 60, 7200);
-        apply("usageWarnPercent", 1, 99);
-        store.db.settings.quotas = {
-          freeMaxConcurrentTunnels: cfg.freeMaxConcurrentTunnels, freeUploadLimitBytes: cfg.freeUploadLimitBytes,
-          freeDownloadLimitBytes: cfg.freeDownloadLimitBytes, anonymousTtlSeconds: cfg.anonymousTtlSeconds, usageWarnPercent: cfg.usageWarnPercent,
-        };
-        audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.config.quotas", target: "global", result: "ok", ip });
-        store.flush();
-        return jsonRes(200, { quotas: store.db.settings.quotas }, requestId);
-      }
-    }
-    if (method === "POST" && path === "/api/v1/admin/maintenance") {
-      const body = await readJsonBody(req, 4096);
-      store.db.settings.maintenanceMode = !!body.enabled;
-      audit(store, { actorId: admin.id, actor: admin.usernameLower, action: "admin.maintenance", target: store.db.settings.maintenanceMode ? "on" : "off", result: "ok", ip });
-      store.flush();
-      return jsonRes(200, { maintenanceMode: store.db.settings.maintenanceMode }, requestId);
-    }
-    if (method === "GET" && path === "/api/v1/admin/health") {
-      return jsonRes(200, {
-        health: {
-          ok: true, uptimeSeconds: 0, liveTunnels: rt.liveCount(),
-          db: { users: store.db.users.length, pendingUsers: store.db.users.filter((u) => u.status === "pending").length, routes: store.db.routes.length, usageRows: store.db.usage.length },
-          maintenanceMode: store.db.settings.maintenanceMode,
-        },
-      }, requestId);
-    }
-  }
+  const adminRes = await handleWorkerAdmin(req, store, cfg, rt, url, ctx, requestId, hub);
+  if (adminRes) return adminRes;
 
   return errRes("NOT_FOUND", "Unknown API endpoint.", requestId);
 }

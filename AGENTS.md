@@ -21,7 +21,7 @@ Every line here should prevent a mistake an agent would otherwise make. Keep it 
    extend. The sweeper is a fallback — the DB row is the source of truth. Default limits are reduced for private mode (`600s` TTL, `2/IP`, `900s` cooldown, `512 KB` body).
 7. **Quotas & private approval are fail-closed.** On uncertainty (e.g. usage row missing), reject traffic. New registrations start in `status: "pending"` (`REQUIRE_APPROVAL=true`) and cannot access `/dashboard`, tokens, or named tunnels until approved by an admin (`ACCOUNT_PENDING` 403).
 8. **Never claim unverified behavior.** Run the commands below and report actual output.
-   Never claim multi-instance, custom domains, Docker, or email delivery works — not implemented.
+   Never claim multi-instance, Docker, or email delivery works — not implemented. Custom domains are permanently excluded (path routing on `*.workers.dev` / `PUBLIC_DOMAIN` only).
 
 ## Commands
 
@@ -30,7 +30,7 @@ npm install                # one dep + types
 npm run build              # tsc -p tsconfig.json → dist/   (tests run from dist/)
 npm run typecheck
 npm run lint               # structural rules above
-npm test                   # 72 tests: unit, integration, e2e (real sockets), security, CLI, device flow, openapi
+npm test                   # 98 tests: unit (+ Worker DO & 7d retention), integration, e2e, security, CLI, device flow, openapi, wave 1 & 2 features
 npm run test:e2e           # real WS tunnel + real HTTP target
 npm run smoke              # spawns the real binary, checks public surfaces
 npm i -g .                 # global `tmin` command (prepare: build-if-stale + Termux shim)
@@ -67,7 +67,7 @@ behavior changes, tests added/extended for behavior changes (even if not asked).
 ## Known intentional limitations (do not "fix" silently or claim as done)
 
 - Single-instance / single-DO mode only (`TminHub` DO on Cloudflare, in-memory registry on Node). Multi-instance Postgres/Redis clustering is planned, not implemented.
-- Custom domains, raw TCP tunnels, and outbound email delivery: planned (PLAN.md Milestone H), not implemented. (Per-route access policies, opt-in request inspector + replay, and signed webhooks ARE implemented.)
+- Custom domains are permanently excluded (Cloudflare Workers Free tier `*.workers.dev` + path routing). Outbound email delivery: planned (PLAN.md Milestone H), not implemented. (TCP tunnels on Node, HTTP/2 h2c, per-route access policies & resilience, request inspector + HAR + bookmarks + replay, signed webhooks + delivery retry, collaborators, chat, analytics, 2FA/TOTP, and scoped tokens ARE implemented.)
 - Anonymous resume secrets on Node are process-local (on Cloudflare DO they persist in `anonSessions.resumeHash` without extending `expiresAt`).
 - Password-reset email delivery is not integrated (dev mode returns the token).
 - Docker was intentionally removed; `deployment/Caddyfile` is a plain reverse-proxy example.
@@ -89,19 +89,20 @@ behavior changes, tests added/extended for behavior changes (even if not asked).
 Only non-obvious paths (the rest is discoverable):
 
 ```
-apps/worker/src/                  Cloudflare Worker entrypoint, TminHub DO SQLite, Web Crypto, gateway & API
+apps/worker/src/                  Cloudflare Worker entrypoint, TminHub DO SQLite, Web Crypto, gateway, chat, analytics, resilience & API
 wrangler.toml                     Cloudflare Workers config (PUBLIC_BASE_URL, DO migrations, web/ assets)
-apps/server/src/index.ts          boot + WS upgrade routing + graceful shutdown
-apps/server/src/gateway/router.ts public traffic: route → policy → quota → live tunnel → inspector
+apps/server/src/index.ts          boot + WS upgrade routing + tunnel Referer/ctx routing + graceful shutdown
+apps/server/src/gateway/          router.ts, policy.ts, routeControls.ts, resilience.ts, wsUpgrade.ts
 apps/server/src/tunnels/          handler.ts (WS control plane), registry.ts (live reachability),
-                                  routes.ts (transactional slot allocation)
-apps/server/src/db/store.ts       JSON store + migrations (SCHEMA_VERSION), store.tx serializes
-apps/cli/src/                     index.ts (commands), forward.ts (tunnel + reconnect),
-                                  login.ts (device flow / --token / --password)
+                                  routes.ts (transactional slot allocation), tcp.ts (Node raw TCP tunnels)
+apps/server/src/db/store.ts       JSON store + migrations (SCHEMA_VERSION = 7), store.tx serializes
+apps/cli/src/                     index.ts, forward.ts, http2.ts, tcp.ts, multi.ts, serve.ts,
+                                  update.ts, chat.ts, commands.ts, tools.ts, login.ts, config.ts, api.ts
 bin/tmin.js                       global CLI entry — `npm i -g .` from repo root
 web/                              static web console (Tailwind CDN + plain JS, no build step);
                                   served by apps/server/src/web/static.ts (+ {{placeholders}})
-apps/server/src/api/device.ts     device login: authorize / token (poll) / verify (approve)
+apps/server/src/api/              auth.ts, device.ts, resources.ts, admin.ts, inspector.ts, webhooks.ts,
+                                  chat.ts, events.ts, collaborators.ts, analytics.ts, notifications.ts, routeSettings.ts, openapi.ts
 scripts/                          lint.js, smoke.js, prepare.js, termux-link.js
 ```
 

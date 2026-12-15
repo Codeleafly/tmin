@@ -31,7 +31,7 @@ export const PAGE_CSP =
   "default-src 'self'; " +
   "style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; " +
   "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; " +
-  "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; " +
+  "img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws: wss:; " +
   "base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 export function sendHtml(res: ServerResponse, html: string, status = 200): void {

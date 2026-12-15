@@ -105,6 +105,7 @@ export function publicUser(u: UserRow, cfg: AppConfig): Record<string, unknown> 
     uploadLimit: u.uploadLimit === 0 ? cfg.freeUploadLimitBytes : u.uploadLimit,
     downloadLimit: u.downloadLimit === 0 ? cfg.freeDownloadLimitBytes : u.downloadLimit,
     maxTunnels: u.maxTunnels === 0 ? cfg.freeMaxConcurrentTunnels : u.maxTunnels,
+    totpEnabled: !!u.totp?.enabled,
     createdAt: u.createdAt,
   };
 }

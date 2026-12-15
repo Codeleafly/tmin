@@ -6,9 +6,11 @@ import type { WorkerConfig } from "./cf-types";
 import type { WorkerStore } from "./db";
 import { hashPassword, verifyPassword, newBearerToken, newSessionToken, sha256Hex, newId, randomBytes } from "./crypto";
 import {
-  jsonRes, errRes, readJsonBody, clientIp, resolveAuth, publicUser, audit,
+  jsonRes, errRes, readJsonBody, clientIp, resolveAuth, requireActiveUser, requireScope, publicUser, audit,
   buildSessionCookie, clearSessionCookie, parseCookie, SESSION_COOKIE, SESSION_TTL_MS,
 } from "./helpers";
+import { generateTotpSecret, verifyTotpCode, buildOtpAuthUri } from "./totp";
+import { pushWorkerNotification } from "./resilience";
 
 const USER_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789";
 
@@ -111,6 +113,17 @@ export async function handleWorkerAuth(
       audit(store, { actor: l.slice(0, 64), action: "auth.login", target: "-", result: "denied", ip });
       store.flush();
       return errRes("INVALID_CREDENTIALS", "Invalid credentials.", requestId);
+    }
+    if (user.totp?.enabled) {
+      const totpCode = typeof body.totpCode === "string" ? body.totpCode : "";
+      if (!totpCode.trim()) {
+        return errRes("TOTP_REQUIRED", "Two-factor authentication code required.", requestId);
+      }
+      if (!(await verifyTotpCode(user.totp.secret, totpCode))) {
+        audit(store, { actorId: user.id, actor: user.usernameLower, action: "auth.login", target: user.id, result: "denied:totp", ip });
+        store.flush();
+        return errRes("INVALID_CREDENTIALS", "Invalid two-factor authentication code.", requestId);
+      }
     }
     const { secret, hash } = await newSessionToken();
     const now = Date.now();
@@ -330,6 +343,56 @@ export async function handleWorkerAuth(
     audit(store, { actorId: ctx.user.id, actor: ctx.user.usernameLower, action: action === "approve" ? "device.approve" : "device.deny", target: `${row.id}:${row.clientName}`, result: "ok", ip });
     store.flush();
     return jsonRes(200, { ok: true, status: row.status, clientName: row.clientName }, requestId);
+  }
+
+  if (method === "POST" && pathname === "/api/v1/auth/totp/setup") {
+    const ctx = await resolveAuth(store, req);
+    const user = requireActiveUser(ctx);
+    requireScope(ctx, "api");
+    if (user.totp?.enabled) return errRes("CONFLICT", "Two-factor authentication is already enabled. Disable it first.", requestId);
+    const secret = generateTotpSecret();
+    const now = Date.now();
+    user.totp = { secret, enabled: false, createdAt: now };
+    user.updatedAt = now;
+    audit(store, { actorId: user.id, actor: user.usernameLower, action: "auth.totp.setup", target: user.id, result: "ok", ip });
+    store.flush();
+    return jsonRes(200, { secret, otpauthUrl: buildOtpAuthUri("tmin", user.usernameLower, secret), issuer: "tmin", account: user.usernameLower }, requestId);
+  }
+
+  if (method === "POST" && pathname === "/api/v1/auth/totp/verify") {
+    const ctx = await resolveAuth(store, req);
+    const user = requireActiveUser(ctx);
+    requireScope(ctx, "api");
+    if (!user.totp?.secret) return errRes("BAD_REQUEST", "Run TOTP setup first.", requestId);
+    const body = await readJsonBody(req, 4096);
+    if (!(await verifyTotpCode(user.totp.secret, body.code))) {
+      return errRes("INVALID_CREDENTIALS", "Invalid verification code.", requestId);
+    }
+    user.totp.enabled = true;
+    user.updatedAt = Date.now();
+    audit(store, { actorId: user.id, actor: user.usernameLower, action: "auth.totp.enable", target: user.id, result: "ok", ip });
+    pushWorkerNotification(store, user.id, "totp.enabled", "2FA enabled", "Two-factor authentication (TOTP) was enabled on your account.");
+    store.flush();
+    return jsonRes(200, { ok: true, totpEnabled: true }, requestId);
+  }
+
+  if (method === "POST" && pathname === "/api/v1/auth/totp/disable") {
+    const ctx = await resolveAuth(store, req);
+    const user = requireActiveUser(ctx);
+    requireScope(ctx, "api");
+    if (!user.totp?.enabled) return errRes("BAD_REQUEST", "Two-factor authentication is not enabled.", requestId);
+    const body = await readJsonBody(req, 4096);
+    const code = typeof body.code === "string" ? body.code : "";
+    const pw = typeof body.password === "string" ? body.password : "";
+    const codeOk = code ? await verifyTotpCode(user.totp.secret, code) : false;
+    const pwOk = pw ? await verifyPassword(pw, user.passwordHash) : false;
+    if (!codeOk && !pwOk) return errRes("INVALID_CREDENTIALS", "Valid TOTP code or password is required to disable 2FA.", requestId);
+    delete user.totp;
+    user.updatedAt = Date.now();
+    audit(store, { actorId: user.id, actor: user.usernameLower, action: "auth.totp.disable", target: user.id, result: "ok", ip });
+    pushWorkerNotification(store, user.id, "totp.disabled", "2FA disabled", "Two-factor authentication (TOTP) was disabled on your account.");
+    store.flush();
+    return jsonRes(200, { ok: true, totpEnabled: false }, requestId);
   }
 
   return null;

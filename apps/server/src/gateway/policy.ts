@@ -8,11 +8,42 @@ import { newId, type AppConfig } from "../../../../packages/shared/src/index";
 import type { Store, RouteRow, InspectorEntryRow } from "../db/store";
 import { sha256Hex } from "../auth/secrets";
 import { sendError } from "../http";
+import { emitEvent } from "../api/events";
 
 const REDACT_HEADERS = new Set([
   "authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token",
   "x-tmin-share", "x-tmin-access", "proxy-authorization",
 ]);
+
+const authFailures = new Map<string, { count: number; windowEnd: number; blockedUntil: number }>();
+
+function checkAuthCooldown(routeId: string, ip: string, now = Date.now()): number {
+  const rec = authFailures.get(`${routeId}:${ip}`);
+  if (!rec) return 0;
+  if (rec.blockedUntil > now) return Math.max(1, Math.ceil((rec.blockedUntil - now) / 1000));
+  if (rec.windowEnd <= now) authFailures.delete(`${routeId}:${ip}`);
+  return 0;
+}
+
+function recordAuthFailure(routeId: string, ip: string, now = Date.now()): number {
+  const key = `${routeId}:${ip}`;
+  let rec = authFailures.get(key);
+  if (!rec || rec.windowEnd <= now) {
+    rec = { count: 1, windowEnd: now + 60_000, blockedUntil: 0 };
+    authFailures.set(key, rec);
+    return 0;
+  }
+  rec.count += 1;
+  if (rec.count >= 5) {
+    rec.blockedUntil = now + 30_000;
+    return 30;
+  }
+  return 0;
+}
+
+function clearAuthFailures(routeId: string, ip: string): void {
+  authFailures.delete(`${routeId}:${ip}`);
+}
 
 function safeEqHex(a: string, b: string): boolean {
   const ab = Buffer.from(a, "utf8");
@@ -74,8 +105,23 @@ export function enforceRoutePolicy(
   clientAddress: string,
   requestId: string,
 ): { allowed: boolean; status?: number; setShareCookie?: string } {
+  if (route.denylist && route.denylist.some((rule) => ipMatchesRule(clientAddress, rule))) {
+    if (res) sendError(res, "FORBIDDEN", "Client IP is blocked by this route's denylist.", undefined, requestId);
+    return { allowed: false, status: 403 };
+  }
   const policy = route.policy;
   if (!policy || policy.mode === "public") return { allowed: true };
+
+  if (policy.mode === "basic" || policy.mode === "bearer" || policy.mode === "share_token") {
+    const cooldown = checkAuthCooldown(route.id, clientAddress);
+    if (cooldown > 0) {
+      if (res) {
+        res.setHeader("retry-after", String(cooldown));
+        sendError(res, "RATE_LIMITED", "Too many failed authentication attempts. Try again shortly.", undefined, requestId);
+      }
+      return { allowed: false, status: 429 };
+    }
+  }
 
   if (policy.mode === "ip_allowlist") {
     const list = policy.allowlist || [];
@@ -97,12 +143,21 @@ export function enforceRoutePolicy(
           const u = decoded.slice(0, sep);
           const p = decoded.slice(sep + 1);
           if ((!policy.basicUser || u === policy.basicUser) && policy.secretHash && safeEqHex(sha256Hex(p), policy.secretHash)) {
+            clearAuthFailures(route.id, clientAddress);
             return { allowed: true };
           }
         }
       } catch {
         undefined;
       }
+    }
+    const retry = recordAuthFailure(route.id, clientAddress);
+    if (retry > 0) {
+      if (res) {
+        res.setHeader("retry-after", String(retry));
+        sendError(res, "RATE_LIMITED", "Too many failed authentication attempts. Try again shortly.", undefined, requestId);
+      }
+      return { allowed: false, status: 429 };
     }
     if (res) {
       res.setHeader("www-authenticate", 'Basic realm="tmin route"');
@@ -118,7 +173,16 @@ export function enforceRoutePolicy(
     const q = url.searchParams.get("access_token") || "";
     const supplied = auth.startsWith("Bearer ") ? auth.slice(7).trim() : (hdr || q).trim();
     if (supplied && policy.secretHash && safeEqHex(sha256Hex(supplied), policy.secretHash)) {
+      clearAuthFailures(route.id, clientAddress);
       return { allowed: true };
+    }
+    const retry = recordAuthFailure(route.id, clientAddress);
+    if (retry > 0) {
+      if (res) {
+        res.setHeader("retry-after", String(retry));
+        sendError(res, "RATE_LIMITED", "Too many failed authentication attempts. Try again shortly.", undefined, requestId);
+      }
+      return { allowed: false, status: 429 };
     }
     if (res) sendError(res, "NOT_AUTHENTICATED", "Valid route access token required.", undefined, requestId);
     return { allowed: false, status: 401 };
@@ -136,6 +200,7 @@ export function enforceRoutePolicy(
       const h = sha256Hex(candidate);
       const matched = tokens.find((t) => (t.expiresAt === null || t.expiresAt > now) && safeEqHex(t.hash, h));
       if (matched) {
+        clearAuthFailures(route.id, clientAddress);
         return {
           allowed: true,
           setShareCookie: fromQuery
@@ -143,6 +208,14 @@ export function enforceRoutePolicy(
             : undefined,
         };
       }
+    }
+    const retry = recordAuthFailure(route.id, clientAddress);
+    if (retry > 0) {
+      if (res) {
+        res.setHeader("retry-after", String(retry));
+        sendError(res, "RATE_LIMITED", "Too many failed authentication attempts. Try again shortly.", undefined, requestId);
+      }
+      return { allowed: false, status: 429 };
     }
     if (res) sendError(res, "FORBIDDEN", "Valid share token required (?tmin_share= or X-Tmin-Share).", undefined, requestId);
     return { allowed: false, status: 403 };
@@ -167,11 +240,12 @@ export function sanitizeHeaderMap(raw: unknown): Record<string, string> {
   return out;
 }
 
-export function redactInspectorHeaders(h: Record<string, string | string[]>): Record<string, string> {
+export function redactInspectorHeaders(h: Record<string, string | string[]>, extraRedact?: string[]): Record<string, string> {
+  const extra = extraRedact && extraRedact.length > 0 ? new Set(extraRedact.map((x) => x.toLowerCase())) : null;
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(h)) {
     const lk = k.toLowerCase();
-    out[k] = REDACT_HEADERS.has(lk) ? "[redacted]" : (Array.isArray(v) ? v.join(", ") : String(v)).slice(0, 1024);
+    out[k] = REDACT_HEADERS.has(lk) || (extra !== null && extra.has(lk)) ? "[redacted]" : (Array.isArray(v) ? v.join(", ") : String(v)).slice(0, 1024);
   }
   return out;
 }
@@ -218,8 +292,8 @@ export function captureInspectorEntry(
     status: entry.status,
     ms: entry.ms,
     clientIp: entry.clientIp,
-    reqHeaders: redactInspectorHeaders(entry.reqHeaders),
-    resHeaders: redactInspectorHeaders(entry.resHeaders),
+    reqHeaders: redactInspectorHeaders(entry.reqHeaders, route.redactHeaders),
+    resHeaders: redactInspectorHeaders(entry.resHeaders, route.redactHeaders),
     reqPreview: previewText(entry.reqBody, entry.reqHeaders["content-type"], cfg.inspectorMaxBodyBytes),
     resPreview: previewText(resBuf, String(entry.resHeaders["content-type"] || ""), cfg.inspectorMaxBodyBytes),
     upBytes: entry.upBytes,
@@ -228,7 +302,21 @@ export function captureInspectorEntry(
   };
   store.db.inspector.push(row);
   if (store.db.inspector.length > cfg.inspectorMaxEntries) {
-    store.db.inspector.splice(0, store.db.inspector.length - cfg.inspectorMaxEntries);
+    let over = store.db.inspector.length - cfg.inspectorMaxEntries;
+    for (let i = 0; i < store.db.inspector.length && over > 0; ) {
+      if (!store.db.inspector[i].pinned) {
+        store.db.inspector.splice(i, 1);
+        over--;
+      } else {
+        i++;
+      }
+    }
+    if (store.db.inspector.length > cfg.inspectorMaxEntries) {
+      store.db.inspector.splice(0, store.db.inspector.length - cfg.inspectorMaxEntries);
+    }
   }
   store.markDirty();
+  emitEvent("inspector.request", {
+    id: row.id, routeId: row.routeId, method: row.method, path: row.path, status: row.status, ms: row.ms, at: row.at,
+  }, route.userId);
 }

@@ -98,6 +98,12 @@ async function main() {
     check("device authorization page served", device.status === 200 && device.body.includes("Authorize"));
     const pendingPage = await get("/pending");
     check("pending approval page served", pendingPage.status === 200 && pendingPage.body.includes("approve"));
+    const chatPage = await get("/chat");
+    check("chat page served", chatPage.status === 200 && chatPage.body.includes("Collaboration Chat"));
+    const chatJs = await get("/assets/chat.js");
+    check("chat JS asset served", chatJs.status === 200 && chatJs.body.includes("chatFeed"));
+    const annRes = await get("/api/v1/announcement");
+    check("announcement API served", annRes.status === 200 && annRes.body.includes("announcement"));
     const assetJs = await get("/assets/app.js");
     check("static JS asset served", assetJs.status === 200 && assetJs.body.includes("Tm"));
     const assetCss = await get("/assets/app.css");

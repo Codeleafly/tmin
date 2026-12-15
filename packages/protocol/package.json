@@ -1,6 +1,6 @@
 {
   "name": "@tmin/protocol",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "main": "../../dist/packages/protocol/src/index.js",
   "types": "../../dist/packages/protocol/src/index.d.ts",
   "scripts": {

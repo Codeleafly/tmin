@@ -4,11 +4,11 @@
 
 | Asset | Attacker | Primary controls |
 |---|---|---|
-| Account credentials / sessions | Internet brute force, credential stuffing | scrypt (memory-hard), generic login errors, auth rate limit (20/min/IP), session revocation, audit log |
-| API tokens | Token theft from disk/logs | Hashed at rest (SHA-256), one-time display, `0600` config file, redaction, instant revoke |
+| Account credentials / sessions | Internet brute force, credential stuffing | scrypt (memory-hard; PBKDF2-SHA256 on Workers), optional RFC 6238 TOTP 2FA, generic login errors, auth rate limit (20/min/IP), session revocation, audit log |
+| API tokens | Token theft from disk/logs | Hashed at rest (SHA-256), granular scopes (`tunnel`, `api`, `read`, `admin`), rotation, one-time display, `0600` config file, redaction, instant revoke |
 | Route ownership | Cross-user hijack, slot races, username squatting | Segment-aware routing, transactional allocation, reserved names, `a-` namespace reserved, unique lowercase usernames, offline routes stay owned |
 | Quotas | Bypass attempts, double counting | Server-side metering only, fail-closed gate, no client control, persisted aggregates |
-| Anonymous capacity | Abuse/flooding | 1800s TTL, per-IP caps, body-size caps, per-tunnel concurrency, rate limits |
+| Anonymous capacity | Abuse/flooding | 600s TTL, max 2/IP, 900s cooldown, 512 KB body cap, per-tunnel concurrency, rate limits |
 | Server resources | Oversized/malformed input | Bounded bodies/frames/queues, runtime frame validation, connection limits, timeouts |
 | Admin surface | Privilege escalation | Role checks on every `/api/v1/admin/*` (server-side only, never frontend guards), self-demotion/last-admin guards, audit of every privileged action |
 | Internal network | SSRF via tunnel metadata | **Tunnels never dial user-chosen destinations** — only the CLI opens local connections; gateway opens no outbound sockets |
@@ -43,14 +43,15 @@
 
 ## Known limitations (honest list)
 
-- **Routes default to `public` unless configured:** Per-route access policies (`basic`, `bearer`, `ip_allowlist`, `share_token`) are implemented and enforced server-side when enabled via `/dashboard`, CLI (`tmin route policy`), or API (`PATCH /api/v1/routes/:id/policy`).
+- **Routes default to `public` unless configured:** Per-route access policies (`basic`, `bearer`, `ip_allowlist`, `share_token`) are enforced server-side on HTTP & WS upgrades, with IP `denylist` and a 30s brute-force cooldown after 5 failed auth attempts (`429 RATE_LIMITED`).
+- **Route collaborator RBAC & Inspector redaction:** Collaborators enforce `viewer` (read-only), `operator` (pause/inspector/health/circuit/cache/replay), and `admin` (policies/share/collaborators; never route deletion). Inspector redacts standard sensitive headers plus per-route `redactHeaders`.
+- **Two-factor authentication (TOTP) & token scopes:** Users can enable RFC 6238 TOTP (`POST /api/v1/auth/totp/setup|verify|disable`). API tokens enforce `tunnel`, `api`, `read`, and `admin` scopes server-side.
 - **Private signup gate (`REQUIRE_APPROVAL=true`):** New registrations start in `pending` and cannot create tokens or named tunnels until approved by an admin.
-- **Custom domains not implemented.**
+- **No custom domains (permanently excluded):** Path routing (`/<username>` and `/<username>/<slug>`) on `*.workers.dev` / `PUBLIC_DOMAIN` is the sole routing model.
 - **Single-instance / single-DO only.** Do not run behind a load balancer with multiple Node app instances: live registry is process-local (Cloudflare uses a single global `TminHub` Durable Object).
 - Admin global quota `PATCH` is persisted in `db.settings.quotas` (Node) and DO SQLite (Cloudflare).
-- Password reset requires email delivery integration (dev mode returns the token when `NODE_ENV!=production`); plan accordingly for production.
-- Anonymous resume secrets are process-local (restart invalidates pending resumes; sessions still expire correctly).
-- No 2FA, no email verification enforcement (optional email stored only).
+- Password reset requires email delivery integration (non-production mode returns the token when `NODE_ENV!=production`); admins can reset passwords in `/admin`.
+- Anonymous resume secrets on Node are process-local (on Cloudflare DO they persist in `anonSessions.resumeHash` without extending `expiresAt`).
 - Reverse-proxy example (`deployment/Caddyfile`) is provided but was not executed in the authoring sandbox; the app layer itself is tested directly.
 
 ## Operational requirements

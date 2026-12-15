@@ -1,5 +1,5 @@
 /**
- * Tunnel session: outbound WS -> server, local HTTP forwarding, reconnect.
+ * Tunnel session: outbound WS -> server, local HTTP/HTTP2/WS forwarding, reconnect.
  * Never logs secrets; token shown only as prefix.
  */
 import WebSocket from "ws";
@@ -7,6 +7,7 @@ import { request as httpRequest } from "node:http";
 import { PROTOCOL_VERSION, validateServerFrame, asServerFrame } from "../../../packages/protocol/src/index";
 import type { CliConfig } from "./config";
 import { loadConfig, saveConfig, addRuntime, removeRuntime } from "./config";
+import { H2Forwarder } from "./http2";
 
 export interface HttpOptions {
   port: number;
@@ -14,7 +15,23 @@ export interface HttpOptions {
   anonymous: boolean;
   targetHost: string;
   json: boolean;
+  http2?: boolean;
+  aliasUrl?: string | null;
+  signal?: AbortSignal;
 }
+
+const MAX_INBOUND_BODY = Math.max(
+  1024 * 1024,
+  Math.min(64 * 1024 * 1024, Number(process.env.TMIN_MAX_BODY_BYTES || 10 * 1024 * 1024)),
+);
+
+const FATAL_CODES = new Set([
+  "ANON_EXPIRED",
+  "TOKEN_REVOKED",
+  "ACCOUNT_SUSPENDED",
+  "ACCOUNT_PENDING",
+  "PROTOCOL_VERSION_MISMATCH",
+]);
 
 function wsUrl(server: string): string {
   const u = new URL(server.replace(/\/$/, "") + "/tunnel");
@@ -37,8 +54,8 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
     console.error("Invalid port. Use 1..65535.");
     return 2;
   }
-  if (![1, 2, 3].includes(opt.slot)) {
-    console.error("Invalid --slot. Use 1, 2 or 3.");
+  if (!Number.isInteger(opt.slot) || opt.slot < 1 || opt.slot > 10) {
+    console.error("Invalid --slot. Use 1..10.");
     return 2;
   }
   if (opt.anonymous && opt.slot !== 1) {
@@ -50,41 +67,87 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
     return 2;
   }
   let attempt = 0;
-  let stopped = false;
+  let stopped = opt.signal?.aborted ?? false;
   let currentTunnelId: string | null = null;
+  let activeWs: WebSocket | null = null;
+  let retryTimer: NodeJS.Timeout | null = null;
+  let resolveRetrySleep: (() => void) | null = null;
 
-  const stop = async () => {
+  const triggerStop = async (exitOnDone: boolean) => {
+    if (stopped) return;
     stopped = true;
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      resolveRetrySleep?.();
+    }
+    if (activeWs) {
+      try {
+        if (activeWs.readyState === 1) activeWs.send(JSON.stringify({ type: "bye" }));
+        activeWs.close(1000, "cli-stop");
+      } catch {
+        undefined;
+      }
+    }
     if (currentTunnelId) await removeRuntime(currentTunnelId).catch(() => undefined);
-    process.exit(0);
+    if (exitOnDone) process.exit(0);
   };
-  process.once("SIGINT", () => void stop());
-  process.once("SIGTERM", () => void stop());
 
-  for (;;) {
-    if (stopped) return 0;
-    const code = await once(cfg, opt);
-    if (code === "fatal") return 1;
-    if (stopped) return 0;
-    // Reconnectable close: backoff, same slot (server keeps route identity).
-    attempt++;
-    const wait = backoff(attempt);
-    out(opt.json, { event: "reconnecting", attempt, waitMs: wait }, `Connection lost. Reconnecting in ${(wait / 1000).toFixed(1)}s (attempt ${attempt})…`);
-    await new Promise((r) => setTimeout(r, wait));
-    // Reload config (token may have been refreshed).
-    cfg = await loadConfig();
+  const onSigInt = () => void triggerStop(true);
+  const onSigTerm = () => void triggerStop(true);
+  if (!opt.signal) {
+    process.once("SIGINT", onSigInt);
+    process.once("SIGTERM", onSigTerm);
+  } else {
+    opt.signal.addEventListener("abort", () => void triggerStop(false), { once: true });
+  }
+
+  try {
+    for (;;) {
+      if (stopped) return 0;
+      const code = await once(cfg, opt);
+      if (code === "fatal") return 1;
+      if (stopped) return 0;
+      attempt++;
+      const wait = backoff(attempt);
+      out(opt.json, { event: "reconnecting", attempt, waitMs: wait }, `Connection lost. Reconnecting in ${(wait / 1000).toFixed(1)}s (attempt ${attempt})…`);
+      await new Promise<void>((r) => {
+        resolveRetrySleep = r;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          resolveRetrySleep = null;
+          r();
+        }, wait);
+      });
+      if (stopped) return 0;
+      cfg = await loadConfig();
+    }
+  } finally {
+    if (!opt.signal) {
+      process.off("SIGINT", onSigInt);
+      process.off("SIGTERM", onSigTerm);
+    }
   }
 
   async function once(c: CliConfig, o: HttpOptions): Promise<"fatal" | "retry"> {
     return new Promise((resolve) => {
+      let resolved = false;
+      const settle = (v: "fatal" | "retry") => {
+        if (resolved) return;
+        resolved = true;
+        resolve(v);
+      };
+
       const url = wsUrl(c.server);
       const ws = new WebSocket(url, { handshakeTimeout: 10_000 });
+      activeWs = ws;
+      const h2 = o.http2 ? new H2Forwarder(o.targetHost, o.port) : null;
       const bodies = new Map<string, { head: { method: string; path: string; headers: Record<string, string>; wsUpgrade: boolean }; chunks: Buffer[]; size: number }>();
       const localWs = new Map<string, WebSocket>();
-      /** Frames received before the local socket finished connecting (bounded). */
       const wsQueues = new Map<string, { frames: Array<{ data: Buffer; binary: boolean }>; bytes: number }>();
       let registered: { tunnelId: string; routePath: string; publicUrl: string; expiresAt: number | null; anonymous: boolean } | null = null;
       let helloOk = false;
+      let helloTimer: NodeJS.Timeout | null = null;
       let countdown: NodeJS.Timeout | null = null;
       let lastServerBeat = Date.now();
       const beatTimer = setInterval(() => {
@@ -99,11 +162,7 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
 
       const fail = (msg: string) => {
         out(o.json, { event: "error", message: msg }, `Error: ${msg}`);
-        try {
-          ws.close();
-        } catch {
-          undefined;
-        }
+        try { ws.close(); } catch { undefined; }
       };
 
       const resumeKey = `anon:${c.server}`;
@@ -116,37 +175,36 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
             type: "hello",
             protocolVersion: PROTOCOL_VERSION,
             auth: resume ? { mode: "anonymous", resumeToken: resume } : { mode: "anonymous" },
-            clientVersion: "cli/1.0.0",
+            clientVersion: "cli/1.0.1",
           }));
         } else {
           ws.send(JSON.stringify({
             type: "hello",
             protocolVersion: PROTOCOL_VERSION,
             auth: { mode: "token", token: c.token },
-            clientVersion: "cli/1.0.0",
+            clientVersion: "cli/1.0.1",
           }));
         }
-        setTimeout(() => {
+        helloTimer = setTimeout(() => {
           if (!helloOk) fail("Server did not answer hello. Run `tmin doctor`.");
-        }, 10_000).unref?.();
+        }, 10_000);
+        helloTimer.unref?.();
       });
 
       ws.on("message", (raw) => {
         let f: unknown;
-        try {
-          f = JSON.parse(String(raw));
-        } catch {
-          return;
-        }
+        try { f = JSON.parse(String(raw)); } catch { return; }
         if (validateServerFrame(f)) return;
         const frame = asServerFrame(f);
         switch (frame.type) {
           case "welcome":
             helloOk = true;
+            if (helloTimer) { clearTimeout(helloTimer); helloTimer = null; }
             ws.send(JSON.stringify({ type: "register", slot: o.slot, localPort: o.port, target: `${o.targetHost}:${o.port}` }));
             break;
           case "registered": {
             helloOk = true;
+            if (helloTimer) { clearTimeout(helloTimer); helloTimer = null; }
             currentTunnelId = frame.tunnelId;
             registered = {
               tunnelId: frame.tunnelId,
@@ -169,10 +227,12 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
               expiresAt: frame.expiresAt,
               startedAt: Date.now(),
               pid: process.pid,
-            });
-            out(o.json, { event: "connected", ...registered, local: `${o.targetHost}:${o.port}` },
-              `\n  ✓ Forwarding ${frame.publicUrl}  →  ${o.targetHost}:${o.port}` +
-                (frame.anonymous && frame.expiresAt ? `\n  ⏳ anonymous link expires in ${Math.max(1, Math.round((frame.expiresAt - Date.now()) / 60000))} min (${new Date(frame.expiresAt).toISOString()})` : `\n  ● permanent URL (slot ${o.slot})`) +
+            }).catch(() => undefined);
+            const primaryUrl = frame.aliasUrl || o.aliasUrl || frame.publicUrl;
+            const slotNote = frame.aliasUrl || o.aliasUrl ? ` · slot ${o.slot} (${frame.publicUrl})` : ` (slot ${o.slot})`;
+            out(o.json, { event: "connected", ...registered, ...(frame.aliasUrl || o.aliasUrl ? { aliasUrl: frame.aliasUrl || o.aliasUrl } : {}), local: `${o.targetHost}:${o.port}`, http2: !!o.http2 },
+              `\n  ✓ Forwarding ${primaryUrl}  →  ${o.http2 ? "h2c://" : ""}${o.targetHost}:${o.port}` +
+                (frame.anonymous && frame.expiresAt ? `\n  ⏳ anonymous link expires in ${Math.max(1, Math.round((frame.expiresAt - Date.now()) / 60000))} min (${new Date(frame.expiresAt).toISOString()})` : `\n  ● permanent URL${slotNote}`) +
                 `\n  Press Ctrl+C to stop.\n`);
             if (frame.anonymous && frame.expiresAt) {
               countdown = setInterval(() => {
@@ -187,7 +247,6 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
           case "request_head": {
             const head = { method: frame.method, path: frame.path, headers: frame.headers, wsUpgrade: !!(frame as unknown as { wsUpgrade?: boolean }).wsUpgrade };
             if (head.wsUpgrade) {
-              // WebSocket upgrade: bridge immediately, no body chunks follow.
               void forwardHttp(ws, frame.requestId, head, Buffer.alloc(0), o);
             } else {
               bodies.set(frame.requestId, { head, chunks: [], size: 0 });
@@ -200,9 +259,11 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
             try {
               const buf = Buffer.from(frame.data, "base64");
               b.size += buf.length;
-              if (b.size > 10 * 1024 * 1024) {
+              if (b.size > MAX_INBOUND_BODY) {
                 bodies.delete(frame.requestId);
-                ws.send(JSON.stringify({ type: "response_error", requestId: frame.requestId, code: "PAYLOAD_TOO_LARGE", message: "Body too large" }));
+                if (ws.readyState === 1) {
+                  ws.send(JSON.stringify({ type: "response_error", requestId: frame.requestId, code: "PAYLOAD_TOO_LARGE", message: "Body too large" }));
+                }
                 break;
               }
               b.chunks.push(buf);
@@ -215,10 +276,9 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
             }
             break;
           }
-          case "request_cancel": {
+          case "request_cancel":
             bodies.delete(frame.requestId);
             break;
-          }
           case "ws_frame": {
             const lw = localWs.get(frame.requestId);
             if (!lw) break;
@@ -239,11 +299,7 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
             const lw = localWs.get(frame.requestId);
             localWs.delete(frame.requestId);
             wsQueues.delete(frame.requestId);
-            try {
-              lw?.close(frame.code);
-            } catch {
-              undefined;
-            }
+            try { lw?.close(frame.code); } catch { undefined; }
             break;
           }
           case "heartbeat":
@@ -255,11 +311,7 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
             break;
           case "shutdown": {
             out(o.json, { event: "shutdown", reason: frame.reason }, `Server: ${frame.reason}`);
-            try {
-              ws.close();
-            } catch {
-              undefined;
-            }
+            try { ws.close(); } catch { undefined; }
             if (frame.reconnectMs === 0) {
               if (registered) void removeRuntime(registered.tunnelId).catch(() => undefined);
               if (o.anonymous) {
@@ -267,7 +319,7 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
                 void saveConfig(c).catch(() => undefined);
               }
               stopped = true;
-              resolve("fatal");
+              settle("fatal");
             }
             break;
           }
@@ -275,14 +327,15 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
             const msg = `Server refused connection [${frame.code}]: ${frame.message}`;
             if (frame.fatal) {
               out(o.json, { event: "fatal", code: frame.code, message: frame.message }, `Error: ${friendly(frame.code, frame.message)}`);
-              try {
-                ws.close();
-              } catch {
-                undefined;
+              try { ws.close(); } catch { undefined; }
+              if (frame.code === "ANON_EXPIRED" && o.anonymous) {
+                delete c.anonResume[resumeKey];
+                void saveConfig(c).catch(() => undefined);
               }
-              if (!registered) {
+              if (!registered || FATAL_CODES.has(frame.code)) {
+                if (registered) void removeRuntime(registered.tunnelId).catch(() => undefined);
                 stopped = true;
-                resolve("fatal");
+                settle("fatal");
               }
             } else {
               out(o.json, { event: "server-error", code: frame.code, message: frame.message }, msg);
@@ -293,14 +346,21 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
       });
 
       ws.on("close", () => {
+        if (activeWs === ws) activeWs = null;
+        if (helloTimer) { clearTimeout(helloTimer); helloTimer = null; }
         clearInterval(beatTimer);
         if (countdown) clearInterval(countdown);
-        if (stopped) return;
-        if (!registered) {
-          // Never got a URL: likely fatal (printed already) — retry anyway unless stopped.
+        bodies.clear();
+        wsQueues.clear();
+        for (const lw of localWs.values()) {
+          try { lw.close(1001); } catch { undefined; }
         }
-        resolve("retry");
+        localWs.clear();
+        h2?.close();
+        if (registered) void removeRuntime(registered.tunnelId).catch(() => undefined);
+        settle("retry");
       });
+
       ws.on("error", (e) => {
         if (!helloOk && !registered) {
           out(o.json, { event: "error", message: String(e.message || e) }, `Connection failed: ${e.message}. Run \`tmin doctor\`.`);
@@ -313,13 +373,14 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
         body: Buffer, opts: HttpOptions,
       ): Promise<void> {
         if (head.wsUpgrade || (head.headers["upgrade"] || "").toLowerCase() === "websocket") {
-          // WS upgrade requested: bridge via local ws client.
           const localUrl = `ws://${opts.targetHost}:${opts.port}${head.path}`;
           let lw: WebSocket;
           try {
             lw = new WebSocket(localUrl, { handshakeTimeout: 10_000 });
           } catch {
-            sock.send(JSON.stringify({ type: "response_error", requestId, code: "UPSTREAM_UNAVAILABLE", message: "Local app unavailable" }));
+            if (sock.readyState === 1) {
+              sock.send(JSON.stringify({ type: "response_error", requestId, code: "UPSTREAM_UNAVAILABLE", message: "Local app unavailable" }));
+            }
             return;
           }
           localWs.set(requestId, lw);
@@ -347,52 +408,84 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
           };
           lw.on("close", done);
           lw.on("error", () => {
-            try {
-              lw.close(1011);
-            } catch {
-              undefined;
-            }
+            try { lw.close(1011); } catch { undefined; }
             done(1011);
           });
           return;
         }
+
+        if (h2) {
+          await h2.forward(sock, requestId, head, body);
+          return;
+        }
+
         const headers = { ...head.headers };
         delete headers["x-request-id"];
-        // Re-frame deterministically: the body was reassembled, original framing is stale.
         delete headers["content-length"];
         delete headers["transfer-encoding"];
         headers["content-length"] = String(body.length);
+        let settled = false;
         const r = httpRequest(
           { host: opts.targetHost, port: opts.port, path: head.path, method: head.method, headers, timeout: 25_000 },
           (localRes) => {
             const outHeaders: Record<string, string> = {};
+            let setCookies: string[] | undefined;
             for (const [k, v] of Object.entries(localRes.headers)) {
               if (v === undefined) continue;
-              if (k.toLowerCase() === "transfer-encoding") continue;
-              outHeaders[k] = Array.isArray(v) ? v.join(", ") : String(v);
+              const lk = k.toLowerCase();
+              if (lk === "transfer-encoding") continue;
+              if (lk === "set-cookie" && Array.isArray(v)) {
+                if (v.length > 0) {
+                  setCookies = v;
+                  outHeaders[k] = v[0];
+                }
+              } else {
+                outHeaders[k] = Array.isArray(v) ? v.join(", ") : String(v);
+              }
             }
             if (sock.readyState === 1) {
-              sock.send(JSON.stringify({ type: "response_head", requestId, status: localRes.statusCode || 200, headers: outHeaders }));
+              sock.send(JSON.stringify({
+                type: "response_head",
+                requestId,
+                status: localRes.statusCode || 200,
+                headers: outHeaders,
+                ...(setCookies && setCookies.length > 1 ? { setCookies } : {}),
+              }));
             }
             localRes.on("data", (c: Buffer) => {
-              if (sock.readyState !== 1) return;
-              // Bounded per-message chunks.
+              if (settled || sock.readyState !== 1) {
+                localRes.destroy();
+                return;
+              }
               for (let off = 0; off < c.length; off += 48 * 1024) {
                 sock.send(JSON.stringify({ type: "response_chunk", requestId, data: c.subarray(off, off + 48 * 1024).toString("base64") }));
               }
             });
             localRes.on("end", () => {
+              if (settled) return;
+              settled = true;
               if (sock.readyState === 1) sock.send(JSON.stringify({ type: "response_end", requestId }));
+            });
+            localRes.on("error", () => {
+              if (settled) return;
+              settled = true;
+              if (sock.readyState === 1) {
+                sock.send(JSON.stringify({ type: "response_error", requestId, code: "UPSTREAM_UNAVAILABLE", message: "Local app stream failed" }));
+              }
             });
           },
         );
         r.on("timeout", () => {
+          if (settled) return;
+          settled = true;
           r.destroy();
           if (sock.readyState === 1) {
             sock.send(JSON.stringify({ type: "response_error", requestId, code: "GATEWAY_TIMEOUT", message: "Local app timed out" }));
           }
         });
         r.on("error", () => {
+          if (settled) return;
+          settled = true;
           if (sock.readyState === 1) {
             sock.send(JSON.stringify({ type: "response_error", requestId, code: "UPSTREAM_UNAVAILABLE", message: "Local app unavailable" }));
           }
@@ -405,7 +498,7 @@ export async function runHttpTunnel(cfg: CliConfig, opt: HttpOptions): Promise<n
 }
 
 function friendly(code: string, msg: string): string {
-  if (code === "TUNNEL_LIMIT_REACHED") return "Free accounts can run a maximum of 3 active tunnels. Stop one first.";
+  if (code === "TUNNEL_LIMIT_REACHED") return "Tunnel limit reached. Stop an active tunnel or ask an admin to raise maxTunnels.";
   if (code === "ACCOUNT_PENDING") return "Account is pending administrator approval. Visit /pending or ask your admin to approve.";
   if (code === "ANON_EXPIRED") return "Anonymous session expired. Start a new tunnel or run `tmin login` for permanent URLs.";
   if (code === "TOKEN_REVOKED") return "Saved login is invalid. Run `tmin login` again.";

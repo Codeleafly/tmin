@@ -7,7 +7,70 @@ import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 7;
+
+export interface RouteCollaborator {
+  userId: string;
+  username: string;
+  role: "viewer" | "operator" | "admin";
+  addedAt: number;
+}
+
+export interface RouteCircuitBreakerConfig {
+  enabled: boolean;
+  failureThreshold: number;
+  cooldownSec: number;
+}
+
+export interface RouteHealthCheckConfig {
+  enabled: boolean;
+  path: string;
+  expectedStatus: number;
+  intervalSec: number;
+}
+
+export interface RouteHealthState {
+  status: "up" | "down" | "unknown";
+  lastStatus: number | null;
+  latencyMs: number | null;
+  checkedAt: number | null;
+}
+
+export interface InspectorBookmarkRow {
+  id: string;
+  userId: string;
+  routeId: string;
+  name: string;
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: string;
+  createdAt: number;
+  sourceInspectorId?: string;
+}
+
+export interface WebhookDeliveryRow {
+  id: string;
+  webhookId: string;
+  userId: string;
+  event: string;
+  payload: Record<string, unknown>;
+  status: number;
+  latencyMs: number;
+  error: string | null;
+  at: number;
+}
+
+export interface NotificationRow {
+  id: string;
+  userId: string;
+  type: string;
+  title: string;
+  message: string;
+  read: boolean;
+  createdAt: number;
+  meta?: Record<string, unknown>;
+}
 
 export interface ShareTokenEntry {
   id: string;
@@ -32,6 +95,50 @@ export interface RouteCustomHeaders {
   response?: Record<string, string>;
 }
 
+export interface RouteCorsConfig {
+  enabled: boolean;
+  origins: string[];
+  methods: string[];
+  credentials: boolean;
+}
+
+export interface RouteMockResponse {
+  enabled: boolean;
+  status: number;
+  contentType: string;
+  body: string;
+}
+
+export interface RouteStats {
+  requestsCount: number;
+  errorCount: number;
+  upBytes: number;
+  downBytes: number;
+}
+
+export interface UserTotpConfig {
+  secret: string;
+  enabled: boolean;
+  createdAt: number;
+}
+
+export interface ChatMessageRow {
+  id: string;
+  room: string;
+  userId: string;
+  username: string;
+  role: "admin" | "user";
+  text: string;
+  at: number;
+}
+
+export interface AnnouncementConfig {
+  text: string;
+  level: "info" | "warn" | "critical";
+  updatedAt: number;
+  updatedBy: string;
+}
+
 export interface UserRow {
   id: string;
   username: string;
@@ -45,6 +152,7 @@ export interface UserRow {
   maxTunnels: number; // 0 = plan default; -1 = unlimited (admin)
   createdAt: number;
   updatedAt: number;
+  totp?: UserTotpConfig;
 }
 
 export interface SessionRow {
@@ -76,10 +184,34 @@ export interface RouteRow {
   userId: string;
   usernameLower: string;
   slot: number;
+  slug?: string | null;
   createdAt: number;
   policy?: RoutePolicy;
   customHeaders?: RouteCustomHeaders;
   inspectorEnabled?: boolean;
+  paused?: boolean;
+  offlineMessage?: string;
+  rateLimitPerMin?: number;
+  denylist?: string[];
+  cors?: RouteCorsConfig;
+  mockResponse?: RouteMockResponse;
+  rewritePrefix?: string;
+  removeHeaders?: string[];
+  stats?: RouteStats;
+  collaborators?: RouteCollaborator[];
+  maxBodyBytes?: number;
+  timeoutMs?: number;
+  allowedMethods?: string[];
+  blockedUserAgents?: string[];
+  allowedCountries?: string[];
+  addQuery?: Record<string, string>;
+  stripQuery?: string[];
+  redactHeaders?: string[];
+  offlineTitle?: string;
+  circuitBreaker?: RouteCircuitBreakerConfig;
+  cacheTtlSeconds?: number;
+  healthCheck?: RouteHealthCheckConfig;
+  healthState?: RouteHealthState;
 }
 
 export interface AnonSessionRow {
@@ -171,6 +303,7 @@ export interface InspectorEntryRow {
   upBytes: number;
   downBytes: number;
   replayable: boolean;
+  pinned?: boolean;
 }
 
 export interface WebhookRow {
@@ -224,8 +357,12 @@ export interface DbShape {
   tunnels: TunnelMetaRow[];
   deviceAuths: DeviceAuthRow[];
   inspector: InspectorEntryRow[];
+  bookmarks: InspectorBookmarkRow[];
   webhooks: WebhookRow[];
-  settings: { maintenanceMode: boolean; quotas?: PersistedQuotas };
+  webhookDeliveries: WebhookDeliveryRow[];
+  notifications: NotificationRow[];
+  chatMessages: ChatMessageRow[];
+  settings: { maintenanceMode: boolean; quotas?: PersistedQuotas; announcement?: AnnouncementConfig | null };
 }
 
 export function emptyDb(): DbShape {
@@ -243,12 +380,16 @@ export function emptyDb(): DbShape {
     tunnels: [],
     deviceAuths: [],
     inspector: [],
+    bookmarks: [],
     webhooks: [],
-    settings: { maintenanceMode: false },
+    webhookDeliveries: [],
+    notifications: [],
+    chatMessages: [],
+    settings: { maintenanceMode: false, announcement: null },
   };
 }
 
-/** Sequential migrations: v1 -> v2 -> v3 -> v4 -> v5. */
+/** Sequential migrations: v1 -> v2 -> v3 -> v4 -> v5 -> v6 -> v7. */
 export function migrate(db: Record<string, unknown>): DbShape {
   const d = db as Partial<DbShape> & { version?: number };
   let v: number = typeof d.schemaVersion === "number" ? d.schemaVersion : (d.version ?? 0);
@@ -266,7 +407,11 @@ export function migrate(db: Record<string, unknown>): DbShape {
     tunnels: (d.tunnels as DbShape["tunnels"]) ?? [],
     deviceAuths: (d.deviceAuths as DbShape["deviceAuths"]) ?? [],
     inspector: (d.inspector as DbShape["inspector"]) ?? [],
+    bookmarks: (d.bookmarks as DbShape["bookmarks"]) ?? [],
     webhooks: (d.webhooks as DbShape["webhooks"]) ?? [],
+    webhookDeliveries: (d.webhookDeliveries as DbShape["webhookDeliveries"]) ?? [],
+    notifications: (d.notifications as DbShape["notifications"]) ?? [],
+    chatMessages: (d.chatMessages as DbShape["chatMessages"]) ?? [],
     settings: (d.settings as DbShape["settings"]) ?? { maintenanceMode: false },
   };
   if (v < 1) {
@@ -304,6 +449,19 @@ export function migrate(db: Record<string, unknown>): DbShape {
     if (!Array.isArray(base.webhooks)) base.webhooks = [];
     if (!base.settings || typeof base.settings !== "object") base.settings = { maintenanceMode: false };
     v = 5;
+  }
+  if (v < 6) {
+    // v6: real-time chat messages, announcement banner, TOTP 2FA, advanced route controls
+    if (!Array.isArray(base.chatMessages)) base.chatMessages = [];
+    if (base.settings.announcement === undefined) base.settings.announcement = null;
+    v = 6;
+  }
+  if (v < 7) {
+    // v7: inspector bookmarks, webhook delivery logs, notifications, route collaborators & resilience
+    if (!Array.isArray(base.bookmarks)) base.bookmarks = [];
+    if (!Array.isArray(base.webhookDeliveries)) base.webhookDeliveries = [];
+    if (!Array.isArray(base.notifications)) base.notifications = [];
+    v = 7;
   }
   base.schemaVersion = SCHEMA_VERSION;
   return base;

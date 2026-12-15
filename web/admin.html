@@ -14,6 +14,7 @@ tailwind.config = { theme: { extend: {
 </script>
 <link rel="stylesheet" href="/assets/app.css">
 <script src="/assets/app.js" defer></script>
+<script src="/assets/analytics.js" defer></script>
 <script src="/assets/admin.js" defer></script>
 </head>
 <body class="min-h-screen bg-[#0b1116] text-slate-200 antialiased">
@@ -32,6 +33,7 @@ tailwind.config = { theme: { extend: {
     </a>
     <div class="hidden items-center gap-2 text-sm text-slate-300 md:flex">
       <a href="/dashboard" class="rounded-full px-3.5 py-1.5 hover:bg-white/[0.06] hover:text-white">Dashboard</a>
+      <a href="/chat" class="rounded-full px-3.5 py-1.5 hover:bg-white/[0.06] hover:text-white">Chat</a>
       <a href="/admin" class="rounded-full bg-emerald-500/15 px-3.5 py-1.5 font-medium text-brand-300">Admin</a>
       <a href="/docs" class="rounded-full px-3.5 py-1.5 hover:bg-white/[0.06] hover:text-white">Docs</a>
       <a href="/openapi.json" class="rounded-full px-3.5 py-1.5 hover:bg-white/[0.06] hover:text-white">API</a>
@@ -47,6 +49,7 @@ tailwind.config = { theme: { extend: {
   <div id="navMenu" class="hidden border-t border-white/10 px-4 py-4 md:hidden">
     <div class="flex flex-col gap-1 text-sm">
       <a href="/dashboard" class="rounded-2xl px-3 py-2.5 text-slate-300 hover:bg-white/5">Dashboard</a>
+      <a href="/chat" class="rounded-2xl px-3 py-2.5 text-slate-300 hover:bg-white/5">Chat</a>
       <a href="/admin" class="rounded-2xl bg-emerald-500/15 px-3 py-2.5 text-brand-300">Admin</a>
       <a href="/docs" class="rounded-2xl px-3 py-2.5 text-slate-300 hover:bg-white/5">Docs</a>
       <a href="/openapi.json" class="rounded-2xl px-3 py-2.5 text-slate-300 hover:bg-white/5">OpenAPI</a>
@@ -95,14 +98,26 @@ tailwind.config = { theme: { extend: {
     <!-- KPIs -->
     <div id="kpis" class="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4"></div>
 
+    <!-- Global Analytics -->
+    <section class="mt-8">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-lg font-semibold text-white">Global Analytics &amp; 24h Traffic</h2>
+        <span class="text-xs text-slate-500">System-wide latency, status breakdown &amp; top paths</span>
+      </div>
+      <div class="card p-5" id="adminAnalyticsBox"><div class="skeleton h-20"></div></div>
+    </section>
+
     <!-- Pending Approvals -->
     <section class="mt-8" id="pendingSection">
-      <div class="mb-3 flex items-center justify-between gap-3">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
           <h2 class="text-lg font-semibold text-white">Pending approvals</h2>
           <span id="pendingBadge" class="badge warn">0</span>
         </div>
-        <span class="text-xs text-slate-500">Private mode: new signups wait here until approved</span>
+        <div class="flex items-center gap-3">
+          <span class="text-xs text-slate-500">Private mode: new signups wait here until approved</span>
+          <button id="approveAllBtn" type="button" class="btn-primary btn-sm">Approve all pending</button>
+        </div>
       </div>
       <div class="card overflow-hidden">
         <div class="overflow-x-auto"><table class="tbl"><thead><tr>
@@ -170,14 +185,35 @@ tailwind.config = { theme: { extend: {
       </div>
     </section>
 
+    <!-- Announcement Banner -->
+    <section class="mt-8">
+      <h2 class="mb-3 text-lg font-semibold text-white">Global announcement banner</h2>
+      <div class="card p-5">
+        <form id="annForm" class="grid gap-3 sm:grid-cols-[1fr_140px_auto_auto]">
+          <input id="annText" class="field" placeholder="Announcement message shown on Dashboard & Pending pages…" maxlength="500">
+          <select id="annLevel" class="field">
+            <option value="info">Info</option>
+            <option value="warn">Warning</option>
+            <option value="critical">Critical</option>
+          </select>
+          <button type="submit" class="btn-primary">Publish</button>
+          <button id="annClearBtn" type="button" class="btn-ghost">Clear</button>
+        </form>
+      </div>
+    </section>
+
     <!-- Audit -->
     <section class="mt-8">
       <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-semibold text-white">Audit log</h2>
-        <form id="auditSearchForm" class="flex gap-2">
-          <input id="auditSearch" class="field !w-52 !py-1.5" placeholder="Search action, actor…">
-          <button class="btn-ghost btn-sm">Search</button>
-        </form>
+        <div class="flex flex-wrap items-center gap-2">
+          <form id="auditSearchForm" class="flex gap-2">
+            <input id="auditSearch" class="field !w-52 !py-1.5" placeholder="Search action, actor…">
+            <button class="btn-ghost btn-sm">Search</button>
+          </form>
+          <button id="auditExportCsv" type="button" class="btn-ghost btn-sm">Export CSV</button>
+          <button id="auditExportJson" type="button" class="btn-ghost btn-sm">Export JSON</button>
+        </div>
       </div>
       <div class="card overflow-hidden">
         <div class="overflow-x-auto"><table class="tbl"><thead><tr>
